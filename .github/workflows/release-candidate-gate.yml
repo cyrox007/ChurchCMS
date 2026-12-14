@@ -57,10 +57,10 @@ jobs:
     steps:
       - name: Получить исходный код
         uses: actions/checkout@v4
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.6'
           extensions: pdo, mbstring, openssl
           coverage: none
       - name: Выполнить аудит репозитория
@@ -88,10 +88,10 @@ jobs:
     steps:
       - name: Получить исходный код
         uses: actions/checkout@v4
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.6'
           extensions: pdo, pdo_pgsql, dom, fileinfo, mbstring, openssl
           coverage: none
       - name: Проверить синтаксис RC-сценариев
@@ -142,10 +142,10 @@ jobs:
     steps:
       - name: Получить исходный код
         uses: actions/checkout@v4
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.6'
           extensions: pdo, pdo_mysql, dom, fileinfo, openssl
           coverage: none
       - name: Подготовить установку и применить миграции
