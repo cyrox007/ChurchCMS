@@ -70,10 +70,10 @@ jobs:
       - name: Получить исходный код
         uses: actions/checkout@v4
 
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.6'
           extensions: pdo, pdo_pgsql, openssl
           coverage: none
 
@@ -271,7 +271,7 @@ jobs:
                   "format" => "churchcms-update-v1",
                   "from_version" => "0.1.0-dev",
                   "version" => "999.2.0-ci",
-                  "php_min" => "8.3",
+                  "php_min" => "8.6",
                   "files" => [[
                       "path" => "config/app.php",
                       "bytes" => filesize($file),
