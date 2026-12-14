@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/core/PlatformRequirements.php';
+\ChurchCMS\Core\PlatformRequirements::enforce();
+
 define('SITEPATH', __DIR__);
 
 require SITEPATH . '/core/ErrorHandler.php';
