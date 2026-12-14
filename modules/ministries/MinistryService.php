@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChurchCMS\Modules\Ministries;
 
 use ChurchCMS\Core\HtmlSanitizer;
+use ChurchCMS\Core\Clock;
 use ChurchCMS\Core\Uuid;
 use ChurchCMS\Modules\Organizations\OrganizationAccessService;
 use ChurchCMS\Modules\Organizations\OrganizationUnit;
@@ -15,7 +16,7 @@ final class MinistryService
     public function __construct(
         private readonly MinistryStore $repository,
         private readonly OrganizationAccessService $organizations,
-        private readonly ?\Closure $clock = null,
+        private readonly Clock $clock = new Clock(),
     ) {
     }
 
@@ -38,7 +39,7 @@ final class MinistryService
     ): string {
         $siteKey = self::siteKey($siteKey);
         $owner = $this->organization($ownerOrganizationPublicId, $siteKey);
-        $now = $this->now();
+        $now = $this->clock->sqlTimestamp();
         $data = $this->normalized(
             $owner->publicId,
             $title,
@@ -93,7 +94,7 @@ final class MinistryService
             $descriptionInput,
             $sortOrder,
         );
-        $data['updated_at'] = $this->now();
+        $data['updated_at'] = $this->clock->sqlTimestamp();
         $this->repository->update($publicId, $data, $siteKey, $expectedVersion ?? $current->editVersion);
     }
 
@@ -113,16 +114,7 @@ final class MinistryService
         if ($current === null) {
             throw new InvalidArgumentException('Служение не найдено.');
         }
-        $this->repository->setStatus($publicId, $status, $siteKey, $expectedVersion ?? $current->editVersion);
-    }
-
-    private function now(): string
-    {
-        $instant = $this->clock === null ? new \DateTimeImmutable('now') : ($this->clock)();
-        if (!$instant instanceof \DateTimeImmutable) {
-            throw new \LogicException('Часы должны возвращать DateTimeImmutable.');
-        }
-        return $instant->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        $this->repository->setStatus($publicId, $status, $siteKey, $expectedVersion ?? $current->editVersion, $this->clock->now());
     }
 
     private function organization(string $publicId, string $siteKey): OrganizationUnit

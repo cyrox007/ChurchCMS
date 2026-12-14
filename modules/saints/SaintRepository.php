@@ -6,6 +6,7 @@ namespace ChurchCMS\Modules\Saints;
 
 use ChurchCMS\Core\DatabaseManager;
 use ChurchCMS\Core\ConcurrentModification;
+use ChurchCMS\Core\Clock;
 use PDO;
 
 final class SaintRepository implements SaintStore
@@ -127,7 +128,7 @@ final class SaintRepository implements SaintStore
         }
     }
 
-    public function setStatus(string $publicId, string $status, string $siteKey = 'default', ?int $expectedVersion = null): void
+    public function setStatus(string $publicId, string $status, string $siteKey = 'default', ?int $expectedVersion = null, ?\DateTimeImmutable $changedAt = null): void
     {
         $statement = $this->pdo->prepare(
             'UPDATE saints SET status = :status, updated_at = :updated_at, edit_version = edit_version + 1
@@ -136,7 +137,7 @@ final class SaintRepository implements SaintStore
         $statement->execute([
             'status' => $status,
             'expected_version' => $this->versionForWrite($publicId, $siteKey, $expectedVersion),
-            'updated_at' => gmdate('Y-m-d H:i:s'),
+            'updated_at' => ($changedAt ?? (new Clock())->now())->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
             'site_key' => $siteKey,
             'public_id' => $publicId,
         ]);

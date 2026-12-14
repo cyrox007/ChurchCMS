@@ -200,21 +200,13 @@ final class PublicationService
         }
 
         try {
-            // Сериализуем снимок редакции, изменение публикации и замену связей.
-            // Блокировка действует до завершения внешней или собственной транзакции.
-            $lock = $this->pdo->prepare(
-                'SELECT id FROM publications WHERE public_id = :public_id AND site_key = :site_key FOR UPDATE'
-            );
-            $lock->execute(['public_id' => $publicId, 'site_key' => $data['site_key']]);
-            if ($lock->fetchColumn() === false) {
-                throw new InvalidArgumentException('Публикация не найдена.');
-            }
-            $lock->closeCursor();
+            // Получаем актуальную строку под блокировкой до снимка редакции.
             $currentPublication =
                 (new PublicationRepository($this->pdo))
                     ->findByPublicId(
                         $publicId,
                         $data['site_key'],
+                        forUpdate: true,
                     );
 
             if ($currentPublication === null) {

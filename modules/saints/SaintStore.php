@@ -23,5 +23,5 @@ interface SaintStore
     public function find(string $publicId, string $siteKey = 'default'): ?SaintRecord;
     public function create(array $data): string;
     public function update(string $publicId, array $data, string $siteKey = 'default', ?int $expectedVersion = null): void;
-    public function setStatus(string $publicId, string $status, string $siteKey = 'default', ?int $expectedVersion = null): void;
+    public function setStatus(string $publicId, string $status, string $siteKey = 'default', ?int $expectedVersion = null, ?\DateTimeImmutable $changedAt = null): void;
 }

@@ -6,6 +6,7 @@ namespace ChurchCMS\Modules\Ministries;
 
 use ChurchCMS\Core\DatabaseManager;
 use ChurchCMS\Core\ConcurrentModification;
+use ChurchCMS\Core\Clock;
 use PDO;
 
 final class MinistryRepository implements MinistryStore
@@ -137,7 +138,7 @@ final class MinistryRepository implements MinistryStore
         }
     }
 
-    public function setStatus(string $publicId, string $status, string $siteKey = 'default', ?int $expectedVersion = null): void
+    public function setStatus(string $publicId, string $status, string $siteKey = 'default', ?int $expectedVersion = null, ?\DateTimeImmutable $changedAt = null): void
     {
         $statement = $this->pdo->prepare(
             'UPDATE ministries SET status = :status, updated_at = :updated_at, edit_version = edit_version + 1
@@ -146,7 +147,7 @@ final class MinistryRepository implements MinistryStore
         $statement->execute([
             'status' => $status,
             'expected_version' => $this->versionForWrite($publicId, $siteKey, $expectedVersion),
-            'updated_at' => gmdate('Y-m-d H:i:s'),
+            'updated_at' => ($changedAt ?? (new Clock())->now())->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
             'site_key' => $siteKey,
             'public_id' => $publicId,
         ]);

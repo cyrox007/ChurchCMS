@@ -107,13 +107,16 @@ final class PublicationRepository
         );
     }
 
-    public function findByPublicId(string $publicId, string $siteKey = 'default'): ?Publication
+    public function findByPublicId(string $publicId, string $siteKey = 'default', bool $forUpdate = false): ?Publication
     {
+        if ($forUpdate && !$this->pdo->inTransaction()) {
+            throw new \LogicException('Блокировка публикации требует активной транзакции.');
+        }
         $statement = $this->pdo->prepare(
             'SELECT * FROM publications
              WHERE site_key = :site_key
                AND public_id = :public_id
-             LIMIT 1'
+             LIMIT 1' . ($forUpdate ? ' FOR UPDATE' : '')
         );
         $statement->execute([
             'site_key' => $siteKey,
