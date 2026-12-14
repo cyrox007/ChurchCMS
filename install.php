@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/core/PlatformRequirements.php';
+\ChurchCMS\Core\PlatformRequirements::enforce();
+
 ini_set('display_errors', '0');
 error_reporting(E_ALL);
 
@@ -228,7 +231,7 @@ function prepareStorage(string $root): void
 function requirements(string $root): array
 {
     return [
-        'PHP 8.3 или новее' => version_compare(PHP_VERSION, '8.3.0', '>='),
+        'PHP 8.6 или новее' => \ChurchCMS\Core\PlatformRequirements::supported(),
         'PDO' => extension_loaded('pdo'),
         'PostgreSQL или MySQL' => extension_loaded('pdo_pgsql') || extension_loaded('pdo_mysql'),
         'DOM' => extension_loaded('dom'),
@@ -264,6 +267,10 @@ $detectedUrl = detectedSiteUrl();
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     verifyInstallerCsrf();
+    if (in_array(false, $checks, true)) {
+        http_response_code(503);
+        exit('Установка остановлена: сначала устраните отсутствующие требования платформы.');
+    }
     $postedStep = (int) ($_POST['step'] ?? 0);
 
     if ($postedStep === 2) {
