@@ -12,6 +12,12 @@ $root = __DIR__;
 $localConfigPath = $root . '/config/local.php';
 
 require_once $root . '/core/SiteProfileCatalog.php';
+require_once $root . '/core/DatabaseBackend.php';
+require_once $root . '/core/StorageRuntime.php';
+require_once $root . '/core/DatabaseManager.php';
+
+use ChurchCMS\Core\DatabaseBackend;
+use ChurchCMS\Core\DatabaseManager;
 
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
@@ -119,71 +125,6 @@ function normalizeDatabaseName(string $name): string
     return $name;
 }
 
-function databaseConnection(
-    string $driver,
-    string $host,
-    int $port,
-    string $database,
-    string $username,
-    string $password,
-): PDO {
-    $dsn = match ($driver) {
-        'pgsql' => "pgsql:host={$host};port={$port};dbname={$database}",
-        'mysql' => "mysql:host={$host};port={$port};dbname={$database};charset=utf8mb4",
-        default => throw new InvalidArgumentException('Неподдерживаемый тип базы данных.'),
-    };
-
-    return new PDO($dsn, $username, $password, [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::ATTR_EMULATE_PREPARES => false,
-    ]);
-}
-
-function connectOrCreateDatabase(
-    string $driver,
-    string $host,
-    int $port,
-    string $database,
-    string $username,
-    string $password,
-): PDO {
-    try {
-        return databaseConnection($driver, $host, $port, $database, $username, $password);
-    } catch (PDOException $firstError) {
-        try {
-            if ($driver === 'pgsql') {
-                $server = databaseConnection('pgsql', $host, $port, 'postgres', $username, $password);
-                $server->exec('CREATE DATABASE "' . str_replace('"', '""', $database) . '"');
-            } else {
-                $server = new PDO(
-                    "mysql:host={$host};port={$port};charset=utf8mb4",
-                    $username,
-                    $password,
-                    [
-                        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                        PDO::ATTR_EMULATE_PREPARES => false,
-                    ],
-                );
-                $server->exec(
-                    'CREATE DATABASE ' . $database
-                    . ' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
-                );
-            }
-
-            return databaseConnection($driver, $host, $port, $database, $username, $password);
-        } catch (Throwable $createError) {
-            throw new RuntimeException(
-                'Не получилось подключиться к базе или создать её автоматически. '
-                . 'Создайте пустую базу в панели хостинга и повторите попытку.',
-                0,
-                $createError,
-            );
-        }
-    }
-}
-
 function writeLocalConfig(string $path, array $config): void
 {
     $content = "<?php\n\ndeclare(strict_types=1);\n\nreturn "
@@ -191,8 +132,15 @@ function writeLocalConfig(string $path, array $config): void
         . ";\n";
 
     $temp = $path . '.installing-' . bin2hex(random_bytes(6));
+    $previousMask = umask(0077);
+    try {
+        $written = file_put_contents($temp, $content, LOCK_EX);
+    } finally {
+        umask($previousMask);
+    }
 
-    if (file_put_contents($temp, $content, LOCK_EX) === false) {
+    if ($written === false) {
+        @unlink($temp);
         throw new RuntimeException('Не удалось сохранить настройки. Проверьте права папки config.');
     }
 
@@ -232,8 +180,6 @@ function requirements(string $root): array
 {
     return [
         'PHP 8.6 или новее' => \ChurchCMS\Core\PlatformRequirements::supported(),
-        'PDO' => extension_loaded('pdo'),
-        'PostgreSQL или MySQL' => extension_loaded('pdo_pgsql') || extension_loaded('pdo_mysql'),
         'DOM' => extension_loaded('dom'),
         'Fileinfo' => extension_loaded('fileinfo'),
         'OpenSSL для безопасного хранения токенов интеграций' => extension_loaded('openssl'),
@@ -278,9 +224,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $siteName = trim((string) ($_POST['site_name'] ?? ''));
             $profile = (string) ($_POST['profile'] ?? 'parish');
             $siteUrl = normalizeSiteUrl((string) ($_POST['site_url'] ?? $detectedUrl));
-            $driver = (string) ($_POST['db_driver'] ?? 'pgsql');
+            $backend = DatabaseBackend::select($_POST['db_driver'] ?? 'pgsql');
+            $driver = $backend->value;
             $host = trim((string) ($_POST['db_host'] ?? '127.0.0.1'));
-            $port = (int) ($_POST['db_port'] ?? ($driver === 'pgsql' ? 5432 : 3306));
+            $portInput = trim((string) ($_POST['db_port'] ?? ''));
+            $port = $portInput === '' ? $backend->defaultPort() : filter_var($portInput, FILTER_VALIDATE_INT);
+            $tls = (string) ($_POST['db_tls'] ?? 'disabled');
             $database = normalizeDatabaseName((string) ($_POST['db_name'] ?? 'churchcms'));
             $username = trim((string) ($_POST['db_user'] ?? ''));
             $password = (string) ($_POST['db_password'] ?? '');
@@ -293,25 +242,35 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 throw new InvalidArgumentException('Выберите тип сайта.');
             }
 
-            if (!in_array($driver, ['pgsql', 'mysql'], true)) {
-                throw new InvalidArgumentException('Выберите PostgreSQL или MySQL.');
+            $backend->assertAvailable();
+            if (is_file($localConfigPath)) {
+                $previous = require $localConfigPath;
+                $backend->assertBoundTo($previous['installation']['database_backend'] ?? $previous['database']['driver'] ?? null);
             }
 
-            if ($host === '' || $username === '' || $port < 1 || $port > 65535) {
-                throw new InvalidArgumentException('Проверьте данные подключения к базе.');
-            }
+            $settings = [
+                'driver' => $driver,
+                'host' => $host,
+                'port' => $port,
+                'database' => $database,
+                'username' => $username,
+                'password' => $password,
+                'tls' => $tls,
+                'topology' => 'single-primary',
+            ];
+            $backend->validateSettings($settings);
 
-            $requiredExtension = $driver === 'pgsql' ? 'pdo_pgsql' : 'pdo_mysql';
-            if (!extension_loaded($requiredExtension)) {
-                throw new RuntimeException('На сервере не включено расширение ' . $requiredExtension . '.');
+            try {
+                (new DatabaseManager())->prepareInstallation($settings);
+            } catch (PDOException) {
+                throw new RuntimeException('Не удалось подтвердить параметры, права или создать пустую базу. Проверьте настройки сервера.');
             }
-
             prepareStorage($root);
-            connectOrCreateDatabase($driver, $host, $port, $database, $username, $password);
 
             $config = [
                 'installation' => [
                     'completed' => false,
+                    'database_backend' => $driver,
                     'started_at' => gmdate(DATE_ATOM),
                 ],
                 'app' => [
@@ -328,14 +287,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     'instance_id' => installerUuidV4(),
                     'enabled' => true,
                 ],
-                'database' => [
-                    'driver' => $driver,
-                    'host' => $host,
-                    'port' => $port,
-                    'database' => $database,
-                    'username' => $username,
-                    'password' => $password,
-                ],
+                'database' => $settings,
                 'syndication' => [
                     'site_url' => $siteUrl,
                     'channel_title' => $siteName,
@@ -370,7 +322,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
             $step = 3;
         } catch (Throwable $e) {
-            error_log('ChurchCMS installer step 2: ' . $e->getMessage());
+            error_log('ChurchCMS: проверка или подготовка БД не выполнена.');
             $errors[] = $e->getMessage();
             $step = 2;
         }
@@ -480,6 +432,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
             $local['installation'] = [
                 'completed' => true,
+                'database_backend' => DatabaseManager::getInstance()->backend()->value,
                 'completed_at' => gmdate(DATE_ATOM),
             ];
             writeLocalConfig($localConfigPath, $local);
@@ -487,8 +440,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $step = 4;
             $success = 'Готово. ChurchCMS установлена, база подготовлена, администратор создан.';
         } catch (Throwable $e) {
-            error_log('ChurchCMS installer step 3: ' . $e->getMessage());
-            $errors[] = $e->getMessage();
+            error_log('ChurchCMS: не удалось завершить установку.');
+            $errors[] = $e instanceof PDOException ? 'Не удалось создать администратора. Проверьте настройки базы.' : $e->getMessage();
             $step = 3;
         }
     }
@@ -579,8 +532,20 @@ $csrf = htmlspecialchars(installerCsrf(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 <label class="field">
 <span>Тип базы</span>
 <select name="db_driver">
-<option value="pgsql" <?= extension_loaded('pdo_pgsql') ? 'selected' : '' ?>>PostgreSQL</option>
-<option value="mysql" <?= !extension_loaded('pdo_pgsql') && extension_loaded('pdo_mysql') ? 'selected' : '' ?>>MySQL</option>
+<?php
+$selected = null;
+foreach (DatabaseBackend::cases() as $candidate) {
+    if ($candidate->available()) {
+        $selected = $candidate;
+        break;
+    }
+}
+foreach (DatabaseBackend::cases() as $candidate):
+    $status = !$candidate->implemented() ? ' — адаптер ещё не реализован'
+        : (!$candidate->available() ? ' — требуется ' . $candidate->extension() : '');
+?>
+<option value="<?= $candidate->value ?>" <?= !$candidate->available() ? 'disabled' : '' ?> <?= $candidate === $selected ? 'selected' : '' ?>><?= htmlspecialchars($candidate->label() . $status, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></option>
+<?php endforeach; ?>
 </select>
 </label>
 
@@ -604,13 +569,17 @@ $csrf = htmlspecialchars(installerCsrf(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 <summary>Дополнительные настройки базы</summary>
 <div class="grid">
 <label class="field"><span>Сервер</span><input name="db_host" value="127.0.0.1"></label>
-<label class="field"><span>Порт</span><input name="db_port" value="<?= extension_loaded('pdo_pgsql') ? '5432' : '3306' ?>" inputmode="numeric"></label>
+<label class="field"><span>Порт</span><input name="db_port" placeholder="Автоматически по типу БД" inputmode="numeric"></label>
 </div>
 </details>
 
+<label class="field"><span>Защита соединения</span><select name="db_tls">
+<option value="disabled">Настройки драйвера (без обязательной проверки TLS)</option>
+<option value="verify-full">TLS с проверкой имени и сертификата (PostgreSQL)</option>
+</select><small>Для проверяемого TLS настройте доверенный сертификат на сервере приложения. Другие TLS-адаптеры будут добавлены отдельно.</small></label>
 <div class="hint">Если база ещё не создана, ChurchCMS попробует создать её сама. Если хостинг это запрещает, мастер подскажет создать пустую базу в панели хостинга.</div>
 
-<div class="button-row"><button type="submit">Подготовить сайт</button></div>
+<div class="button-row"><button type="submit" <?= $selected === null ? 'disabled' : '' ?>>Подготовить сайт</button></div>
 </form>
 
 <?php elseif ($step === 3): ?>
