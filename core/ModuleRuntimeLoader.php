@@ -52,7 +52,7 @@ final class ModuleRuntimeLoader
                 throw new RuntimeException('Module provider id mismatch.');
             }
 
-            // Классы могут требоваться миграциям; отключённый модуль не
+            // Отключение не удаляет файлы или миграции: модуль лишь не
             // регистрирует маршруты, навигацию и предоставляемые возможности.
             if (!isset($active[$manifest->id()])) {
                 continue;

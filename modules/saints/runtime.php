@@ -20,19 +20,6 @@ use ChurchCMS\Modules\Saints\SaintsAdminController;
 use ChurchCMS\Modules\Saints\SaintsPublicApiController;
 use ChurchCMS\Modules\Saints\SaintsPublicController;
 
-foreach ([
-    'SaintRecord.php',
-    'SaintRepository.php',
-    'SaintService.php',
-    'SaintOrganizationAccessService.php',
-    'SaintCatalogService.php',
-    'SaintsAdminController.php',
-    'SaintsPublicController.php',
-    'SaintsPublicApiController.php',
-] as $file) {
-    require_once __DIR__ . '/' . $file;
-}
-
 return new class implements ModuleRuntimeProvider {
     public function moduleId(): string
     {

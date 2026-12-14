@@ -20,19 +20,6 @@ use ChurchCMS\Modules\Ministries\MinistriesAdminController;
 use ChurchCMS\Modules\Ministries\MinistriesPublicApiController;
 use ChurchCMS\Modules\Ministries\MinistriesPublicController;
 
-foreach ([
-    'MinistryRecord.php',
-    'MinistryRepository.php',
-    'MinistryService.php',
-    'MinistryOrganizationAccessService.php',
-    'MinistryCatalogService.php',
-    'MinistriesAdminController.php',
-    'MinistriesPublicController.php',
-    'MinistriesPublicApiController.php',
-] as $file) {
-    require_once __DIR__ . '/' . $file;
-}
-
 return new class implements ModuleRuntimeProvider {
     public function moduleId(): string
     {
