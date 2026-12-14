@@ -1,0 +1,12 @@
+# Apache 2.4: включить в конфигурацию виртуального хоста.
+# Заменить путь на абсолютный корень ChurchCMS. PHP-обработчик настраивается отдельно.
+# Правила читаются сервером даже при AllowOverride None.
+DocumentRoot /var/www/churchcms
+<Directory /var/www/churchcms>
+    Options +FollowSymLinks
+    AllowOverride None
+    <IfModule mod_rewrite.c>
+        Require all granted
+    </IfModule>
+    Include /var/www/churchcms/.htaccess
+</Directory>
