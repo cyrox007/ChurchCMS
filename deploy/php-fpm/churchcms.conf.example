@@ -1,11 +1,11 @@
-; Пример отдельного пула PHP-FPM 8.3 для ChurchCMS.
+; Пример отдельного пула PHP-FPM 8.6 для ChurchCMS.
 ; Перед использованием создайте системного пользователя churchcms и проверьте лимиты под ваш сервер.
 
 [churchcms]
 user = churchcms
 group = churchcms
 
-listen = /run/php/php8.3-fpm-churchcms.sock
+listen = /run/php/php8.6-fpm-churchcms.sock
 listen.owner = www-data
 listen.group = www-data
 listen.mode = 0660
