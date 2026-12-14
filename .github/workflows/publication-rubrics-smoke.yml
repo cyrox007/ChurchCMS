@@ -10,6 +10,12 @@ on:
       - 'modules/publications/PublicationRubricsAdminController.php'
       - 'modules/publications/PublicationTaxonomyRepository.php'
       - 'modules/publications/migrations/20261014_180000_add_publication_rubric_hierarchy.php'
+      - 'tools/rubric-migration-smoke.php'
+      - 'core/MigrationRunner.php'
+      - 'core/ReversibleMigration.php'
+      - 'core/UpdatePackageApplier.php'
+      - 'core/DatabaseRestoreManager.php'
+      - 'core/BackupManager.php'
       - 'modules/publications/runtime.php'
       - 'themes/default/templates/admin/publications/rubrics.php'
       - 'themes/default/templates/admin/sunday-school.php'
@@ -26,6 +32,12 @@ on:
       - 'modules/publications/PublicationRubricsAdminController.php'
       - 'modules/publications/PublicationTaxonomyRepository.php'
       - 'modules/publications/migrations/20261014_180000_add_publication_rubric_hierarchy.php'
+      - 'tools/rubric-migration-smoke.php'
+      - 'core/MigrationRunner.php'
+      - 'core/ReversibleMigration.php'
+      - 'core/UpdatePackageApplier.php'
+      - 'core/DatabaseRestoreManager.php'
+      - 'core/BackupManager.php'
       - 'modules/publications/runtime.php'
       - 'themes/default/templates/admin/publications/rubrics.php'
       - 'themes/default/templates/admin/sunday-school.php'
@@ -41,20 +53,39 @@ jobs:
   publication-rubrics:
     runs-on: ubuntu-latest
 
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - driver: pgsql
+            image: postgres:16
+            port: 5432
+            health: pg_isready -U churchcms
+          - driver: mysql
+            image: mysql:8.4
+            port: 3306
+            health: mysqladmin ping -h 127.0.0.1
+    env:
+      RUBRIC_DB_DRIVER: ${{ matrix.driver }}
+      RUBRIC_DB_PORT: ${{ matrix.port }}
     services:
-      postgres:
-        image: postgres:16
+      database:
+        image: ${{ matrix.image }}
         env:
           POSTGRES_DB: churchcms
           POSTGRES_USER: churchcms
           POSTGRES_PASSWORD: churchcms
+          MYSQL_DATABASE: churchcms
+          MYSQL_USER: churchcms
+          MYSQL_PASSWORD: churchcms
+          MYSQL_ROOT_PASSWORD: root
         ports:
-          - 5432:5432
+          - "${{ matrix.port }}:${{ matrix.port }}"
         options: >-
-          --health-cmd pg_isready
+          --health-cmd="${{ matrix.health }}"
           --health-interval 10s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 15
 
     steps:
       - name: Получить исходный код
@@ -64,7 +95,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo, pdo_pgsql, mbstring
+          extensions: pdo, pdo_pgsql, pdo_mysql, mbstring, openssl
           coverage: none
 
       - name: Проверить синтаксис и контракт интерфейса
@@ -105,9 +136,9 @@ jobs:
                   'secret_key' => base64_encode(str_repeat('r', 32)),
               ],
               'database' => [
-                  'driver' => 'pgsql',
+                  'driver' => getenv('RUBRIC_DB_DRIVER'),
                   'host' => '127.0.0.1',
-                  'port' => 5432,
+                  'port' => (int) getenv('RUBRIC_DB_PORT'),
                   'database' => 'churchcms',
                   'username' => 'churchcms',
                   'password' => 'churchcms',
@@ -118,6 +149,13 @@ jobs:
           ];
           PHP
           php bin/migrate.php
+
+      - name: Проверить обновление и возврат схемы рубрик
+        env:
+          CHURCHCMS_RUBRIC_MIGRATION_SMOKE: '1'
+        run: |
+          php -l tools/rubric-migration-smoke.php
+          php tools/rubric-migration-smoke.php
 
       - name: Проверить жизненный цикл рубрик
         shell: bash
