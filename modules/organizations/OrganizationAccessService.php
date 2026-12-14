@@ -22,6 +22,12 @@ final class OrganizationAccessService
         );
     }
 
+    /** Публичное чтение объекта организации для других предметных модулей. */
+    public function findUnit(string $publicId, string $siteKey = 'default'): ?OrganizationUnit
+    {
+        return $this->organizations->findByPublicId(trim($publicId), $siteKey);
+    }
+
     /**
      * null означает глобальный доступ.
      *

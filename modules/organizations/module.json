@@ -3,5 +3,9 @@
   "name": "Церковная структура",
   "version": "0.1.0",
   "runtime": "runtime.php",
-  "capabilities": []
+  "capabilities": [],
+  "exports": [
+    "ChurchCMS\\Modules\\Organizations\\OrganizationAccessService",
+    "ChurchCMS\\Modules\\Organizations\\OrganizationUnit"
+  ]
 }

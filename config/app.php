@@ -13,6 +13,8 @@ return [
         // В production подробности исключений не должны попадать в HTTP-ответ.
         'debug' => false,
     ],
+    // Отключаются только модули, которые явно поддерживают это в module.json.
+    'modules' => ['disabled' => []],
     'session' => [
         'name' => 'churchcms_session',
         'lifetime_seconds' => 28800,

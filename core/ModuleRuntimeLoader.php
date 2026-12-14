@@ -13,7 +13,15 @@ final class ModuleRuntimeLoader
 
     public static function boot(ModuleRegistry $registry): void
     {
-        foreach ($registry->all() as $manifest) {
+        if (self::$providers !== []) {
+            throw new RuntimeException('Повторная загрузка реестра модулей не разрешена.');
+        }
+        $disabled = Config::get('modules.disabled', []);
+        if (!is_array($disabled) || !array_is_list($disabled)) {
+            throw new RuntimeException('Некорректный список отключённых модулей.');
+        }
+        $active = $registry->active($disabled);
+        foreach ($registry->ordered() as $manifest) {
             $entrypoint = $manifest->runtimeEntrypoint();
             if ($entrypoint === null) {
                 continue;
@@ -44,7 +52,18 @@ final class ModuleRuntimeLoader
                 throw new RuntimeException('Module provider id mismatch.');
             }
 
+            // Классы могут требоваться миграциям; отключённый модуль не
+            // регистрирует маршруты, навигацию и предоставляемые возможности.
+            if (!isset($active[$manifest->id()])) {
+                continue;
+            }
+
+            $router = Router::getInstance();
+            $before = $manifest->hasArchitectureContract() ? count($router->routes()) : 0;
             $provider->boot();
+            if ($manifest->hasArchitectureContract()) {
+                $router->validateModuleRoutes($manifest, $before);
+            }
             self::$providers[$manifest->id()] = $provider;
         }
     }
