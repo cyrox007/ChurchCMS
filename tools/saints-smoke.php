@@ -12,6 +12,17 @@ use PDOException;
 
 require dirname(__DIR__) . '/core.php';
 
+$router = \ChurchCMS\Core\Router::getInstance();
+foreach ([
+    \ChurchCMS\Modules\Saints\SaintsAdminController::class,
+    \ChurchCMS\Modules\Saints\SaintsPublicController::class,
+    \ChurchCMS\Modules\Saints\SaintsPublicApiController::class,
+] as $class) {
+    if ($router->createController($class) === $router->createController($class)) {
+        throw new RuntimeException('Фабрика разделяет контроллер между вызовами.');
+    }
+}
+
 $organizations = OrganizationService::fromDatabase();
 $service = SaintService::fromDatabase();
 $repository = SaintRepository::fromDatabase();

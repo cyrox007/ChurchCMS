@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ChurchCMS\App\Services;
 
+use ChurchCMS\Core\SiteProfileCatalog;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -168,40 +169,12 @@ final class AdminNavigationRegistry
 
     public static function profileLabel(string $profile): string
     {
-        return match (self::normalizeProfile($profile)) {
-            'small-parish' => 'Небольшой приход',
-            'parish' => 'Приход',
-            'cathedral' => 'Собор',
-            'monastery' => 'Монастырь',
-            'deanery' => 'Благочиние',
-            'diocese' => 'Епархия',
-            'metropolia' => 'Митрополия',
-            'education' => 'Учебное заведение',
-            'mixed' => 'Смешанный профиль',
-            default => 'Организация',
-        };
+        return SiteProfileCatalog::adminLabel($profile);
     }
 
     private static function normalizeProfile(string $profile): string
     {
-        $profile = strtolower(trim($profile));
-
-        return in_array(
-            $profile,
-            [
-                'small-parish',
-                'parish',
-                'cathedral',
-                'monastery',
-                'deanery',
-                'diocese',
-                'metropolia',
-                'education',
-                'mixed',
-                'organization',
-            ],
-            true,
-        ) ? $profile : 'organization';
+        return SiteProfileCatalog::normalize($profile);
     }
 
     private static function visibleForProfile(

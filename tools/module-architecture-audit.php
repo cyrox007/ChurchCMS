@@ -35,7 +35,7 @@ function moduleNames(string $source): array
     foreach (token_get_all($source) as $token) {
         if (is_array($token) && in_array($token[0], [T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)) {
             $name = ltrim($token[1], '\\');
-            if (str_starts_with(strtolower($name), 'churchcms\\modules\\')) {
+            if (str_starts_with(strtolower($name), 'churchcms\\modules\\') || strtolower($name) === 'churchcms\\modules') {
                 $names[] = $name;
             }
         }
@@ -163,6 +163,12 @@ foreach (array_unique($errors) as $message) {
     fwrite(STDERR, '[Ошибка] ' . $message . PHP_EOL);
 }
 check($errors === [], 'Обнаружены нарушения строгих архитектурных контрактов.');
+
+foreach ($modules as $id => $manifest) {
+    foreach ($manifest->exports() as $name) {
+        check(($owners[strtolower($name)] ?? null) === $id, "Экспортируемый класс {$name} не принадлежит модулю {$id}.");
+    }
+}
 
 $saints = $modules['saints'];
 $organizations = $modules['organizations'];
