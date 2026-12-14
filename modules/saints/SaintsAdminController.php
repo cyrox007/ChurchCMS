@@ -7,6 +7,7 @@ namespace ChurchCMS\Modules\Saints;
 use ChurchCMS\App\Services\AdminAuthorization;
 use ChurchCMS\App\Services\AdminShell;
 use ChurchCMS\Core\AuditLog;
+use ChurchCMS\Core\ConcurrentModification;
 use ChurchCMS\Core\Request;
 use ChurchCMS\Core\Response;
 use InvalidArgumentException;
@@ -112,9 +113,12 @@ final class SaintsAdminController
                 biographyInput: (string) $request->post('biography', ''),
                 sortOrder: (int) $request->post('sort_order', 0),
                 siteKey: $record->siteKey,
+                expectedVersion: ConcurrentModification::submitted($request->post('edit_version', null), $record->editVersion),
             );
             self::audit($request, $record->publicId, 'saint.updated');
             Response::redirectLocal('/admin/saints?status=updated');
+        } catch (ConcurrentModification) {
+            Response::redirectLocal('/admin/saints?status=conflict');
         } catch (InvalidArgumentException $error) {
             error_log('ChurchCMS saint update: ' . $error->getMessage());
             Response::redirectLocal('/admin/saints?status=invalid');
@@ -124,7 +128,12 @@ final class SaintsAdminController
     public function publish(Request $request, string $publicId): never
     {
         $record = $this->authorized($request, $publicId);
-        $this->service->publish($record->publicId, $record->siteKey);
+        try {
+            $this->service->publish($record->publicId, $record->siteKey,
+                ConcurrentModification::submitted($request->post('edit_version', null), $record->editVersion));
+        } catch (ConcurrentModification) {
+            Response::redirectLocal('/admin/saints?status=conflict');
+        }
         self::audit($request, $record->publicId, 'saint.published');
         Response::redirectLocal('/admin/saints?status=published');
     }
@@ -132,7 +141,12 @@ final class SaintsAdminController
     public function unpublish(Request $request, string $publicId): never
     {
         $record = $this->authorized($request, $publicId);
-        $this->service->unpublish($record->publicId, $record->siteKey);
+        try {
+            $this->service->unpublish($record->publicId, $record->siteKey,
+                ConcurrentModification::submitted($request->post('edit_version', null), $record->editVersion));
+        } catch (ConcurrentModification) {
+            Response::redirectLocal('/admin/saints?status=conflict');
+        }
         self::audit($request, $record->publicId, 'saint.unpublished');
         Response::redirectLocal('/admin/saints?status=unpublished');
     }
@@ -194,6 +208,7 @@ final class SaintsAdminController
             'updated' => ['kind' => 'success', 'title' => 'Карточка обновлена', 'message' => 'Изменения сохранены.'],
             'published' => ['kind' => 'success', 'title' => 'Карточка опубликована', 'message' => 'Материал доступен на сайте.'],
             'unpublished' => ['kind' => 'success', 'title' => 'Карточка снята с публикации', 'message' => 'Материал снова находится в черновиках.'],
+            'conflict' => ['kind' => 'error', 'title' => 'Конфликт изменений', 'message' => 'Запись была изменена. Проверьте актуальные данные и повторите действие.'],
             'invalid' => ['kind' => 'error', 'title' => 'Изменения не сохранены', 'message' => 'Проверьте заполнение полей.'],
             default => null,
         };

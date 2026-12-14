@@ -15,6 +15,7 @@ final class MinistryService
     public function __construct(
         private readonly MinistryStore $repository,
         private readonly OrganizationAccessService $organizations,
+        private readonly ?\Closure $clock = null,
     ) {
     }
 
@@ -37,7 +38,7 @@ final class MinistryService
     ): string {
         $siteKey = self::siteKey($siteKey);
         $owner = $this->organization($ownerOrganizationPublicId, $siteKey);
-        $now = gmdate('Y-m-d H:i:s');
+        $now = $this->now();
         $data = $this->normalized(
             $owner->publicId,
             $title,
@@ -72,9 +73,11 @@ final class MinistryService
         string $descriptionInput,
         int $sortOrder = 0,
         string $siteKey = 'default',
+        ?int $expectedVersion = null,
     ): void {
         $siteKey = self::siteKey($siteKey);
-        if ($this->repository->find($publicId, $siteKey) === null) {
+        $current = $this->repository->find($publicId, $siteKey);
+        if ($current === null) {
             throw new InvalidArgumentException('Служение не найдено.');
         }
         $owner = $this->organization($ownerOrganizationPublicId, $siteKey);
@@ -90,26 +93,35 @@ final class MinistryService
             $descriptionInput,
             $sortOrder,
         );
-        $data['updated_at'] = gmdate('Y-m-d H:i:s');
-        $this->repository->update($publicId, $data, $siteKey);
+        $data['updated_at'] = $this->now();
+        $this->repository->update($publicId, $data, $siteKey, $expectedVersion ?? $current->editVersion);
     }
 
-    public function publish(string $publicId, string $siteKey = 'default'): void
+    public function publish(string $publicId, string $siteKey = 'default', ?int $expectedVersion = null): void
     {
-        $this->setStatus($publicId, 'published', self::siteKey($siteKey));
+        $this->setStatus($publicId, 'published', self::siteKey($siteKey), $expectedVersion);
     }
 
-    public function unpublish(string $publicId, string $siteKey = 'default'): void
+    public function unpublish(string $publicId, string $siteKey = 'default', ?int $expectedVersion = null): void
     {
-        $this->setStatus($publicId, 'draft', self::siteKey($siteKey));
+        $this->setStatus($publicId, 'draft', self::siteKey($siteKey), $expectedVersion);
     }
 
-    private function setStatus(string $publicId, string $status, string $siteKey): void
+    private function setStatus(string $publicId, string $status, string $siteKey, ?int $expectedVersion): void
     {
         if ($this->repository->find($publicId, $siteKey) === null) {
             throw new InvalidArgumentException('Служение не найдено.');
         }
-        $this->repository->setStatus($publicId, $status, $siteKey);
+        $this->repository->setStatus($publicId, $status, $siteKey, $expectedVersion ?? $current->editVersion);
+    }
+
+    private function now(): string
+    {
+        $instant = $this->clock === null ? new \DateTimeImmutable('now') : ($this->clock)();
+        if (!$instant instanceof \DateTimeImmutable) {
+            throw new \LogicException('Часы должны возвращать DateTimeImmutable.');
+        }
+        return $instant->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
     }
 
     private function organization(string $publicId, string $siteKey): OrganizationUnit

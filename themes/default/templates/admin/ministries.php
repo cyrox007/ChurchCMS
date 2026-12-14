@@ -43,6 +43,7 @@ $defaultOwnerPublicId = (string) ($defaultOwnerPublicId ?? '');
                         <?php if ($canManage): ?>
                             <form class="admin-update-apply" method="post" action="<?= $theme->e($theme->route('admin_ministries_update', ['publicId' => $ministry->publicId])) ?>">
                                 <?= $theme->csrfInput() ?>
+                                <input type="hidden" name="edit_version" value="<?= (int) $ministry->editVersion ?>">
                                 <label><span>Организация-владелец</span><select name="owner_organization_public_id" required><?php foreach ($organizationUnits as $unit): ?><option value="<?= $theme->e($unit->publicId) ?>" <?= $unit->publicId === $ministry->ownerOrganizationPublicId ? 'selected' : '' ?>><?= $theme->e($unit->name) ?></option><?php endforeach; ?></select></label>
                                 <label><span>Название</span><input name="title" maxlength="255" required value="<?= $theme->e($ministry->title) ?>"></label>
                                 <label><span>Краткое название</span><input name="short_title" maxlength="160" value="<?= $theme->e($ministry->shortTitle ?? '') ?>"></label>
@@ -55,7 +56,7 @@ $defaultOwnerPublicId = (string) ($defaultOwnerPublicId ?? '');
                                 <button class="button button--primary" type="submit">Сохранить</button>
                             </form>
                             <div class="admin-actions">
-                                <?php if ($ministry->status === 'draft'): ?><form method="post" action="<?= $theme->e($theme->route('admin_ministries_publish', ['publicId' => $ministry->publicId])) ?>"><?= $theme->csrfInput() ?><button class="button button--quiet" type="submit">Опубликовать</button></form><?php else: ?><form method="post" action="<?= $theme->e($theme->route('admin_ministries_unpublish', ['publicId' => $ministry->publicId])) ?>"><?= $theme->csrfInput() ?><button class="button button--quiet" type="submit">Снять с публикации</button></form><?php endif; ?>
+                                <?php if ($ministry->status === 'draft'): ?><form method="post" action="<?= $theme->e($theme->route('admin_ministries_publish', ['publicId' => $ministry->publicId])) ?>"><?= $theme->csrfInput() ?><input type="hidden" name="edit_version" value="<?= (int) $ministry->editVersion ?>"><button class="button button--quiet" type="submit">Опубликовать</button></form><?php else: ?><form method="post" action="<?= $theme->e($theme->route('admin_ministries_unpublish', ['publicId' => $ministry->publicId])) ?>"><?= $theme->csrfInput() ?><input type="hidden" name="edit_version" value="<?= (int) $ministry->editVersion ?>"><button class="button button--quiet" type="submit">Снять с публикации</button></form><?php endif; ?>
                             </div>
                         <?php endif; ?>
                     </article>

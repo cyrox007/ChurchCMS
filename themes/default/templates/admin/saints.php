@@ -42,6 +42,7 @@ $defaultOwnerPublicId = (string) ($defaultOwnerPublicId ?? '');
                         <?php if ($canManage): ?>
                             <form class="admin-update-apply" method="post" action="<?= $theme->e($theme->route('admin_saints_update', ['publicId' => $saint->publicId])) ?>">
                                 <?= $theme->csrfInput() ?>
+                                <input type="hidden" name="edit_version" value="<?= (int) $saint->editVersion ?>">
                                 <label><span>Организация-владелец</span><select name="owner_organization_public_id" required><?php foreach ($organizationUnits as $unit): ?><option value="<?= $theme->e($unit->publicId) ?>" <?= $unit->publicId === $saint->ownerOrganizationPublicId ? 'selected' : '' ?>><?= $theme->e($unit->name) ?></option><?php endforeach; ?></select></label>
                                 <label><span>Имя для публикации</span><input name="display_name" maxlength="255" required value="<?= $theme->e($saint->displayName) ?>"></label>
                                 <label><span>Чин / тип почитания</span><input name="saint_rank" maxlength="64" value="<?= $theme->e($saint->saintRank ?? '') ?>"></label>
@@ -53,7 +54,7 @@ $defaultOwnerPublicId = (string) ($defaultOwnerPublicId ?? '');
                                 <button class="button button--primary" type="submit">Сохранить</button>
                             </form>
                             <div class="admin-actions">
-                                <?php if ($saint->status === 'draft'): ?><form method="post" action="<?= $theme->e($theme->route('admin_saints_publish', ['publicId' => $saint->publicId])) ?>"><?= $theme->csrfInput() ?><button class="button button--quiet" type="submit">Опубликовать</button></form><?php else: ?><form method="post" action="<?= $theme->e($theme->route('admin_saints_unpublish', ['publicId' => $saint->publicId])) ?>"><?= $theme->csrfInput() ?><button class="button button--quiet" type="submit">Снять с публикации</button></form><?php endif; ?>
+                                <?php if ($saint->status === 'draft'): ?><form method="post" action="<?= $theme->e($theme->route('admin_saints_publish', ['publicId' => $saint->publicId])) ?>"><?= $theme->csrfInput() ?><input type="hidden" name="edit_version" value="<?= (int) $saint->editVersion ?>"><button class="button button--quiet" type="submit">Опубликовать</button></form><?php else: ?><form method="post" action="<?= $theme->e($theme->route('admin_saints_unpublish', ['publicId' => $saint->publicId])) ?>"><?= $theme->csrfInput() ?><input type="hidden" name="edit_version" value="<?= (int) $saint->editVersion ?>"><button class="button button--quiet" type="submit">Снять с публикации</button></form><?php endif; ?>
                             </div>
                         <?php endif; ?>
                     </article>

@@ -22,6 +22,6 @@ interface MinistryStore
 
     public function find(string $publicId, string $siteKey = 'default'): ?MinistryRecord;
     public function create(array $data): string;
-    public function update(string $publicId, array $data, string $siteKey = 'default'): void;
-    public function setStatus(string $publicId, string $status, string $siteKey = 'default'): void;
+    public function update(string $publicId, array $data, string $siteKey = 'default', ?int $expectedVersion = null): void;
+    public function setStatus(string $publicId, string $status, string $siteKey = 'default', ?int $expectedVersion = null): void;
 }

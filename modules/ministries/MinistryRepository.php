@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChurchCMS\Modules\Ministries;
 
 use ChurchCMS\Core\DatabaseManager;
+use ChurchCMS\Core\ConcurrentModification;
 use PDO;
 
 final class MinistryRepository implements MinistryStore
@@ -110,8 +111,9 @@ final class MinistryRepository implements MinistryStore
         return (string) $data['public_id'];
     }
 
-    public function update(string $publicId, array $data, string $siteKey = 'default'): void
+    public function update(string $publicId, array $data, string $siteKey = 'default', ?int $expectedVersion = null): void
     {
+        $data['expected_version'] = $this->versionForWrite($publicId, $siteKey, $expectedVersion);
         $data['public_id'] = $publicId;
         $data['site_key'] = $siteKey;
         $statement = $this->pdo->prepare(
@@ -125,24 +127,41 @@ final class MinistryRepository implements MinistryStore
                 summary = :summary,
                 description_html = :description_html,
                 sort_order = :sort_order,
-                updated_at = :updated_at
-             WHERE site_key = :site_key AND public_id = :public_id'
+                updated_at = :updated_at,
+                edit_version = edit_version + 1
+             WHERE site_key = :site_key AND public_id = :public_id AND edit_version = :expected_version'
         );
         $statement->execute($data);
+        if ($statement->rowCount() !== 1) {
+            throw new ConcurrentModification();
+        }
     }
 
-    public function setStatus(string $publicId, string $status, string $siteKey = 'default'): void
+    public function setStatus(string $publicId, string $status, string $siteKey = 'default', ?int $expectedVersion = null): void
     {
         $statement = $this->pdo->prepare(
-            'UPDATE ministries SET status = :status, updated_at = :updated_at
-             WHERE site_key = :site_key AND public_id = :public_id'
+            'UPDATE ministries SET status = :status, updated_at = :updated_at, edit_version = edit_version + 1
+             WHERE site_key = :site_key AND public_id = :public_id AND edit_version = :expected_version'
         );
         $statement->execute([
             'status' => $status,
+            'expected_version' => $this->versionForWrite($publicId, $siteKey, $expectedVersion),
             'updated_at' => gmdate('Y-m-d H:i:s'),
             'site_key' => $siteKey,
             'public_id' => $publicId,
         ]);
+        if ($statement->rowCount() !== 1) {
+            throw new ConcurrentModification();
+        }
+    }
+
+    private function versionForWrite(string $publicId, string $siteKey, ?int $expected): int
+    {
+        $version = $expected ?? $this->find($publicId, $siteKey)?->editVersion;
+        if ($version === null || $version < 1) {
+            throw new ConcurrentModification();
+        }
+        return $version;
     }
 
     private static function hydrate(array $row): MinistryRecord
@@ -163,6 +182,7 @@ final class MinistryRepository implements MinistryStore
             sortOrder: (int) ($row['sort_order'] ?? 0),
             createdAt: (string) $row['created_at'],
             updatedAt: (string) $row['updated_at'],
+            editVersion: (int) $row['edit_version'],
         );
     }
 

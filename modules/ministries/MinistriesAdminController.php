@@ -7,6 +7,7 @@ namespace ChurchCMS\Modules\Ministries;
 use ChurchCMS\App\Services\AdminAuthorization;
 use ChurchCMS\App\Services\AdminShell;
 use ChurchCMS\Core\AuditLog;
+use ChurchCMS\Core\ConcurrentModification;
 use ChurchCMS\Core\Request;
 use ChurchCMS\Core\Response;
 use InvalidArgumentException;
@@ -115,9 +116,12 @@ final class MinistriesAdminController
                 descriptionInput: (string) $request->post('description', ''),
                 sortOrder: (int) $request->post('sort_order', 0),
                 siteKey: $record->siteKey,
+                expectedVersion: ConcurrentModification::submitted($request->post('edit_version', null), $record->editVersion),
             );
             self::audit($request, $record->publicId, 'ministry.updated');
             Response::redirectLocal('/admin/ministries?status=updated');
+        } catch (ConcurrentModification) {
+            Response::redirectLocal('/admin/ministries?status=conflict');
         } catch (InvalidArgumentException $error) {
             error_log('ChurchCMS ministry update: ' . $error->getMessage());
             Response::redirectLocal('/admin/ministries?status=invalid');
@@ -127,7 +131,12 @@ final class MinistriesAdminController
     public function publish(Request $request, string $publicId): never
     {
         $record = $this->authorized($request, $publicId);
-        $this->service->publish($record->publicId, $record->siteKey);
+        try {
+            $this->service->publish($record->publicId, $record->siteKey,
+                ConcurrentModification::submitted($request->post('edit_version', null), $record->editVersion));
+        } catch (ConcurrentModification) {
+            Response::redirectLocal('/admin/ministries?status=conflict');
+        }
         self::audit($request, $record->publicId, 'ministry.published');
         Response::redirectLocal('/admin/ministries?status=published');
     }
@@ -135,7 +144,12 @@ final class MinistriesAdminController
     public function unpublish(Request $request, string $publicId): never
     {
         $record = $this->authorized($request, $publicId);
-        $this->service->unpublish($record->publicId, $record->siteKey);
+        try {
+            $this->service->unpublish($record->publicId, $record->siteKey,
+                ConcurrentModification::submitted($request->post('edit_version', null), $record->editVersion));
+        } catch (ConcurrentModification) {
+            Response::redirectLocal('/admin/ministries?status=conflict');
+        }
         self::audit($request, $record->publicId, 'ministry.unpublished');
         Response::redirectLocal('/admin/ministries?status=unpublished');
     }
@@ -197,6 +211,7 @@ final class MinistriesAdminController
             'updated' => ['kind' => 'success', 'title' => 'Служение обновлено', 'message' => 'Изменения сохранены.'],
             'published' => ['kind' => 'success', 'title' => 'Служение опубликовано', 'message' => 'Карточка доступна на сайте.'],
             'unpublished' => ['kind' => 'success', 'title' => 'Служение снято с публикации', 'message' => 'Карточка снова находится в черновиках.'],
+            'conflict' => ['kind' => 'error', 'title' => 'Конфликт изменений', 'message' => 'Запись была изменена. Проверьте актуальные данные и повторите действие.'],
             'invalid' => ['kind' => 'error', 'title' => 'Изменения не сохранены', 'message' => 'Проверьте заполнение полей.'],
             default => null,
         };
