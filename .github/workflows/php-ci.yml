@@ -14,38 +14,88 @@ permissions:
   contents: read
 
 jobs:
+  unsupported-php:
+    name: Безопасный отказ на PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4', '8.5']
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+      - name: Подготовить старый PHP только для проверки отказа
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+      - name: Проверить отказ до загрузки конфигурации и записи данных
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e config/local.php
+          printf '<?php throw new RuntimeException("CONFIG_WAS_LOADED");\n' > config/local.php
+          for script in core.php index.php install.php bin/migrate.php bin/update.php bin/release-audit.php; do
+            if php "$script" > /tmp/churchcms-version-error 2>&1; then
+              echo "Старый PHP ошибочно разрешён: $script" >&2
+              exit 1
+            fi
+            grep -q 'ChurchCMS требует PHP 8.6.0' /tmp/churchcms-version-error
+            ! grep -Eq 'CONFIG_WAS_LOADED|Fatal error|Parse error' /tmp/churchcms-version-error
+          done
+          php -S 127.0.0.1:18083 -t . > /tmp/churchcms-old-php.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -s -o /dev/null http://127.0.0.1:18083/; then break; fi
+            sleep 0.2
+          done
+          for path in / /install.php; do
+            code="$(curl -sS -X POST -o /tmp/churchcms-version-error -w '%{http_code}' "http://127.0.0.1:18083$path")"
+            test "$code" = 503
+            grep -q 'ChurchCMS требует PHP 8.6.0' /tmp/churchcms-version-error
+          done
+          grep -q 'CONFIG_WAS_LOADED' config/local.php
+          ! grep -Eq 'CONFIG_WAS_LOADED|Fatal error|Parse error' /tmp/churchcms-old-php.log
+          echo 'Отказ без изменения конфигурации подтверждён.'
+
   lint:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Получить исходный код
         uses: actions/checkout@v4
 
-      - name: Setup PHP 8.6
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.6'
           extensions: dom, pdo, pdo_pgsql
           coverage: none
 
-      - name: Show PHP version
+      - name: Показать версию PHP
         run: php -v
 
-      - name: Lint PHP
+      - name: Проверить синтаксис PHP и устаревшие конструкции
         shell: bash
         run: |
           set -euo pipefail
           while IFS= read -r -d '' file; do
-            php -l "$file"
+            output="$(php -d error_reporting=32767 -d display_errors=stderr -l "$file" 2>&1)" || { echo "$output"; exit 1; }
+            echo "$output"
+            if grep -Eiq "(PHP )?Deprecated:" <<< "$output"; then
+              echo "Устаревшая конструкция PHP: $file" >&2
+              exit 1
+            fi
           done < <(find . -type f -name '*.php' -not -path './legacy/*' -print0)
 
-      - name: Bootstrap runtime
+      - name: Проверить загрузку ядра
         run: php -r "require 'core.php'; echo 'ChurchCMS bootstrap OK', PHP_EOL;"
 
-      - name: Validate migrations
+      - name: Проверить миграции
         run: php bin/migrate.php validate
 
-      - name: Smoke installation healthcheck
+      - name: Проверить диагностику установки
         shell: bash
         run: |
           php -r '
@@ -66,7 +116,7 @@ jobs:
           echo "Installation healthcheck smoke OK\n";
           '
 
-      - name: Smoke generated output cache
+      - name: Проверить кэш сформированного содержимого
         shell: bash
         run: |
           php -r '
@@ -86,7 +136,7 @@ jobs:
           echo "Generated output cache smoke OK\n";
           '
 
-      - name: Validate themes
+      - name: Проверить темы
         run: php bin/theme-check.php
 
 
