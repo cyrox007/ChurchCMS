@@ -21,22 +21,22 @@ try {
         'storage' => optionOrDetected(
             $options,
             'storage',
-            detectStorage(),
+            detectStorage(...),
         ),
         'web_server' => optionOrDetected(
             $options,
             'web-server',
-            detectWebServer(),
+            detectWebServer(...),
         ),
         'php' => optionOrDetected(
             $options,
             'php-runtime',
-            detectPhpRuntime(),
+            detectPhpRuntime(...),
         ),
         'database' => optionOrDetected(
             $options,
             'database',
-            detectDatabase($root),
+            static fn(): string => detectDatabase($root),
         ),
     ];
 
@@ -85,11 +85,11 @@ try {
 function optionOrDetected(
     array $options,
     string $name,
-    string $detected,
+    callable $detect,
 ): string {
     $override = trim((string) ($options[$name] ?? ''));
 
-    return $override !== '' ? $override : $detected;
+    return $override !== '' ? $override : $detect();
 }
 
 function detectCpu(): string
