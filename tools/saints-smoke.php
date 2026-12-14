@@ -66,6 +66,25 @@ if ($catalog->index($siteKey) !== []) {
     exit(1);
 }
 
+
+$migrationId = '20261214_160000_add_saints_edit_version';
+$runner = new \ChurchCMS\Core\MigrationRunner(DatabaseManager::getInstance(), dirname(__DIR__));
+if ($record->editVersion !== 1 || $runner->rollback([$migrationId]) !== [$migrationId]
+    || $runner->migrate() !== [$migrationId] || $runner->migrate() !== []) {
+    throw new RuntimeException('Обратимый переход схемы или повтор миграции завершился неверно.');
+}
+if ($repository->find($publicId, $siteKey) != $record) {
+    throw new RuntimeException('Возврат и повтор схемы изменили прежнюю запись или её связи.');
+}
+$checkVersion = DatabaseManager::getInstance()->connection()->prepare(
+    'UPDATE saints SET edit_version = 0 WHERE site_key = :site_key AND public_id = :public_id'
+);
+try {
+    $checkVersion->execute(['site_key' => $siteKey, 'public_id' => $publicId]);
+    throw new RuntimeException('База разрешила неположительную версию записи.');
+} catch (PDOException) {
+}
+
 $service->publish($publicId, $siteKey);
 $page = $repository->publishedPage($siteKey, 0, 1);
 if (count($page['items']) !== 1 || $page['items'][0]->publicId !== $publicId
