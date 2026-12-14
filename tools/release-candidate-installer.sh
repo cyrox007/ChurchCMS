@@ -24,6 +24,8 @@ cleanup() {
 trap cleanup EXIT
 
 start_server() {
+    # Apache уже запущен из изолированной HTTP-проверки; его жизненным циклом управляет вызывающий скрипт.
+    if [[ "${CHURCHCMS_RC_EXTERNAL_SERVER:-0}" == 1 ]]; then return; fi
     php -S 127.0.0.1:18080 -t "$root" >"$log" 2>&1 &
     server_pid=$!
 }
@@ -47,7 +49,7 @@ start_server
 step2="$temp/churchcms-rc-step2.html"
 ready='0'
 for attempt in $(seq 1 30); do
-    if ! kill -0 "$server_pid" 2>/dev/null; then
+    if [[ -n "$server_pid" ]] && ! kill -0 "$server_pid" 2>/dev/null; then
         echo 'PHP-сервер installer завершился раньше времени.' >&2
         exit 1
     fi
@@ -114,6 +116,7 @@ psql postgresql://churchcms:${CHURCHCMS_RC_DB_PASSWORD:-churchcms}@127.0.0.1:543
 
 # Новый worker обязан прочитать уже завершённую установку с диска и закрыть installer.
 # Перезапуск исключает ложный результат от OPcache одного и того же тестового процесса.
+# При внешнем Apache тестовый профиль отключает OPcache, поэтому перезапуск не нужен.
 stop_server
 start_server
 sleep 1
