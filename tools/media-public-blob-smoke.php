@@ -324,7 +324,39 @@ try {
         exit(1);
     }
 
-    echo "Media public blob smoke OK\n";
+    // При проверке Apache дополнительно проверяем реальный HTTP-ответ,
+    // сохраняя прежний сценарий проверки сервисов для остальных запусков.
+    $httpBase = getenv('CHURCHCMS_APACHE_SMOKE_URL');
+    if (is_string($httpBase) && $httpBase !== '') {
+        $context = stream_context_create(['http' => [
+            'timeout' => 10,
+            'ignore_errors' => true,
+            'follow_location' => 0,
+        ]]);
+        $bytes = file_get_contents($httpBase . $expectedUrl, false, $context);
+        if (
+            $bytes === false
+            || !preg_match('/^HTTP\/\S+ 200\b/', $http_response_header[0] ?? '')
+            || hash('sha256', $bytes) !== $thumbnail->sha256
+        ) {
+            throw new RuntimeException('Apache не выдал правильный публичный Media blob.');
+        }
+
+        $privateUrl = MediaPublicFileService::url(
+            $privatePublicId,
+            $privateAsset->sha256,
+            'original',
+        );
+        $privateBody = file_get_contents($httpBase . $privateUrl, false, $context);
+        if (
+            !preg_match('/^HTTP\/\S+ (403|404)\b/', $http_response_header[0] ?? '')
+            || ($privateBody !== false && hash('sha256', $privateBody) === $privateAsset->sha256)
+        ) {
+            throw new RuntimeException('Apache выдал закрытый Media blob.');
+        }
+    }
+
+    echo "Проверка публичной выдачи Media blob пройдена.\n";
 } finally {
     foreach (
         [$imagePath, $privatePath, $pdfPath]
