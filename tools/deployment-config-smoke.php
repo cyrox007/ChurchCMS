@@ -48,7 +48,7 @@ $expect($nginx, 'disable_symlinks on from=$document_root;', 'Nginx не защи
 $expect($nginx, 'listen 443 ssl;', 'Nginx-шаблон не включает HTTPS listener.');
 $expect($nginx, 'client_max_body_size 512m;', 'Лимит Nginx не согласован с Media 512 МБ.');
 $expect($nginx, 'location ~ ^/(?:app|bin|config|core|database|deploy|docs|legacy|modules|storage|themes|tools)', 'Nginx не закрывает внутренние каталоги.');
-$expect($nginx, 'location ~* \\.(?:php[0-9]*|phtml|phar)(?:[./;]|$)', 'Nginx не запрещает прямой запуск произвольных PHP-файлов.');
+$expect($nginx, 'location ~* "\\.(?:php[0-9]*|phtml|phar)(?:[./;]|$)"', 'Nginx не запрещает прямой запуск произвольных PHP-файлов.');
 $expect($nginx, 'fastcgi_param HTTPS on;', 'Nginx не передаёт HTTPS-состояние в PHP-FPM.');
 
 $expect($fpm, 'user = churchcms', 'PHP-FPM должен выполняться от отдельного пользователя churchcms.');
@@ -94,7 +94,7 @@ foreach ([
 }
 
 $installPosition = strpos($nginx, 'location = /install.php');
-$phpBlockPosition = strpos($nginx, 'location ~* \\.(?:php[0-9]*|phtml|phar)(?:[./;]|$)');
+$phpBlockPosition = strpos($nginx, 'location ~* "\\.(?:php[0-9]*|phtml|phar)(?:[./;]|$)"');
 if (
     $installPosition === false
     || $phpBlockPosition === false
