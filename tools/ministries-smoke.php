@@ -72,6 +72,12 @@ if ($catalog->index($siteKey) !== []) {
 }
 
 $service->publish($publicId, $siteKey);
+$page = $repository->publishedPage($siteKey, 0, 1);
+if (count($page['items']) !== 1 || $page['items'][0]->publicId !== $publicId
+    || $page['next_offset'] !== null || $repository->publishedPage($siteKey, 1, 1)['items'] !== []
+    || $repository->publishedPage('ministries-absent-site', 0, 1)['items'] !== []) {
+    throw new RuntimeException('Нарушена постраничная выдача или область сайта.');
+}
 $publicList = $catalog->index($siteKey);
 $detail = $catalog->detail($publicId, $siteKey);
 if (

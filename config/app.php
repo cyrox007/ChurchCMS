@@ -72,6 +72,9 @@ return [
     ],
     'database' => [
         'driver' => 'pgsql',
+        // TLS по настройкам драйвера; verify-full требует проверяемого сертификата.
+        'tls' => 'disabled',
+        'topology' => 'single-primary',
         'host' => '127.0.0.1',
         'port' => 5432,
         'database' => 'churchcms',

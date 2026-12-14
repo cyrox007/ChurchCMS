@@ -1,0 +1,86 @@
+<?php
+
+declare(strict_types=1);
+
+use ChurchCMS\Core\DatabaseBackend;
+use ChurchCMS\Core\DatabaseManager;
+use ChurchCMS\Core\StorageRuntime;
+
+$root = dirname(__DIR__);
+require_once $root . '/core/DatabaseBackend.php';
+require_once $root . '/core/StorageRuntime.php';
+require_once $root . '/core/DatabaseManager.php';
+
+function verify(bool $condition, string $message): void
+{
+    if (!$condition) {
+        throw new RuntimeException($message);
+    }
+}
+
+function denied(callable $action, string $message): void
+{
+    try {
+        $action();
+    } catch (InvalidArgumentException|RuntimeException) {
+        return;
+    }
+    throw new RuntimeException($message);
+}
+
+verify(array_map(static fn(DatabaseBackend $backend): string => $backend->value, DatabaseBackend::cases())
+    === ['pgsql', 'mysql', 'mariadb', 'mongodb', 'redis'], 'Каталог основных баз неполон.');
+verify(DatabaseBackend::PostgreSQL->defaultPort() === 5432, 'Неверный порт PostgreSQL.');
+verify(DatabaseBackend::MySQL->defaultPort() === 3306, 'Неверный порт MySQL.');
+verify(DatabaseBackend::MariaDB->extension() === 'pdo_mysql', 'Неверное расширение MariaDB.');
+verify(DatabaseBackend::MongoDB->defaultPort() === 27017 && DatabaseBackend::Redis->defaultPort() === 6379, 'Неверный порт нереляционной БД.');
+verify(DatabaseBackend::PostgreSQL->available() === extension_loaded('pdo_pgsql'), 'Неверная диагностика драйвера PostgreSQL.');
+verify(DatabaseBackend::MySQL->available() === extension_loaded('pdo_mysql'), 'Неверная диагностика драйвера MySQL.');
+
+$manager = new DatabaseManager();
+verify($manager instanceof StorageRuntime, 'Нет контракта хранилища.');
+foreach ([DatabaseBackend::MariaDB, DatabaseBackend::MongoDB, DatabaseBackend::Redis] as $backend) {
+    verify(!$backend->implemented() && !$backend->available(), 'Не реализованный адаптер отмечен доступным.');
+    denied(fn() => $manager->prepareInstallation(['driver' => $backend->value]), 'Недоступный адаптер разрешил установку.');
+}
+
+denied(fn() => DatabaseBackend::select('sqlite'), 'Неизвестный тип базы принят.');
+denied(fn() => DatabaseBackend::select(['pgsql']), 'Неверный тип идентификатора принят.');
+
+$settings = [
+    'driver' => 'pgsql', 'host' => '127.0.0.1', 'port' => 5432,
+    'database' => 'churchcms', 'username' => 'churchcms', 'password' => 'synthetic-only',
+    'tls' => 'verify-full', 'topology' => 'single-primary',
+];
+DatabaseBackend::PostgreSQL->validateSettings($settings);
+foreach ([
+    ['host' => 'localhost;sslmode=disable'],
+    ['port' => 0],
+    ['port' => 65536],
+    ['port' => '5432'],
+    ['database' => 'db;drop'],
+    ['username' => ''],
+    ['tls' => 'unknown'],
+    ['topology' => 'multi-primary'],
+] as $bad) {
+    denied(fn() => DatabaseBackend::PostgreSQL->validateSettings(array_replace($settings, $bad)), 'Небезопасные параметры приняты.');
+}
+denied(fn() => DatabaseBackend::MySQL->validateSettings($settings), 'Нереализованный проверяемый TLS принят.');
+
+$fixture = sys_get_temp_dir() . '/churchcms-storage-binding-' . bin2hex(random_bytes(6));
+mkdir($fixture . '/storage', 0700, true);
+try {
+    DatabaseManager::assertInstallationBackend(DatabaseBackend::PostgreSQL, $fixture);
+    DatabaseManager::bindInstallationBackend(DatabaseBackend::PostgreSQL, $fixture);
+    DatabaseManager::bindInstallationBackend(DatabaseBackend::PostgreSQL, $fixture);
+    verify(trim((string) file_get_contents($fixture . '/storage/.database-backend')) === 'pgsql', 'Тип основной базы не зафиксирован.');
+    denied(fn() => DatabaseManager::assertInstallationBackend(DatabaseBackend::MySQL, $fixture), 'Разрешена смена основной базы.');
+    denied(fn() => DatabaseManager::bindInstallationBackend(DatabaseBackend::Redis, $fixture), 'Разрешена перезапись привязки.');
+    file_put_contents($fixture . '/storage/.database-backend', 'corrupted');
+    denied(fn() => DatabaseManager::assertInstallationBackend(DatabaseBackend::PostgreSQL, $fixture), 'Принята повреждённая привязка.');
+} finally {
+    unlink($fixture . '/storage/.database-backend');
+    rmdir($fixture . '/storage');
+    rmdir($fixture);
+}
+echo "Каталог СУБД, отказ неподдерживаемых вариантов, параметры и фиксация основной базы проверены.\n";

@@ -92,6 +92,9 @@ jobs:
       - name: Проверить загрузку ядра
         run: php -r "require 'core.php'; echo 'ChurchCMS bootstrap OK', PHP_EOL;"
 
+      - name: Проверить контракты основных хранилищ
+        run: php tools/storage-contracts-smoke.php
+
       - name: Проверить архитектурные контракты модулей
         run: php tools/module-architecture-audit.php
 

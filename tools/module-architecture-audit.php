@@ -44,6 +44,23 @@ function moduleNames(string $source): array
     return array_values(array_unique($names));
 }
 
+/** Имена нативных клиентов и исключений; строки и комментарии не учитываются. */
+function nativeStorageReferences(string $source): array
+{
+    $references = [];
+    foreach (token_get_all($source) as $token) {
+        if (!is_array($token) || !in_array($token[0], [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)) {
+            continue;
+        }
+        $name = strtolower(ltrim($token[1], '\\'));
+        if (in_array($name, ['pdo', 'pdoexception', 'mysqli', 'mysqli_sql_exception', 'redis', 'rediscluster', 'redisexception', 'mongodb'], true)
+            || str_starts_with($name, 'pdo\\') || str_starts_with($name, 'mongodb\\')) {
+            $references[] = $name;
+        }
+    }
+    return array_values(array_unique($references));
+}
+
 /** @return list<string> */
 function boundaryErrors(ModuleManifest $source, ModuleManifest $target, string $name): array
 {
@@ -110,6 +127,16 @@ $errors = [];
 $legacy = [];
 foreach ($modules as $id => $manifest) {
     foreach ($files[$id] ?? [] as $path => $source) {
+        $native = nativeStorageReferences($source);
+        $adapter = str_ends_with($path, 'Repository.php') || str_contains(str_replace('\\', '/', $path), '/migrations/');
+        if ($native !== [] && !$adapter) {
+            $message = "{$id}: прямой нативный клиент вне адаптера (" . basename($path) . '): ' . implode(', ', $native);
+            if ($manifest->hasArchitectureContract()) {
+                $errors[] = $message;
+            } else {
+                $legacy[] = $message;
+            }
+        }
         foreach (moduleNames($source) as $name) {
             $target = $owners[strtolower($name)] ?? null;
             if ($target === null) {
@@ -170,6 +197,27 @@ foreach ($modules as $id => $manifest) {
         check(($owners[strtolower($name)] ?? null) === $id, "Экспортируемый класс {$name} не принадлежит модулю {$id}.");
     }
 }
+
+// Инвентаризируем также общий код. Миграция его старых прямых
+// зависимостей выполняется при реализации соответствующих адаптеров.
+foreach (['app', 'core'] as $directory) {
+    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/' . $directory, FilesystemIterator::SKIP_DOTS));
+    foreach ($iterator as $file) {
+        if (!$file->isFile() || $file->isLink() || $file->getExtension() !== 'php') {
+            continue;
+        }
+        $path = $file->getPathname();
+        $source = file_get_contents($path);
+        check(is_string($source), 'Не прочитан файл: ' . $path);
+        $native = nativeStorageReferences($source);
+        if ($native !== []) {
+            echo '[Инвентаризация хранилища] ' . substr($path, strlen($root) + 1) . ': ' . implode(', ', $native) . PHP_EOL;
+        }
+    }
+}
+check(nativeStorageReferences('<?php use PDO; new \Redis();') === ['pdo', 'redis'], 'Не обнаружен нативный клиент.');
+check(nativeStorageReferences('<?php use MongoDB\Driver\Manager;') === ['mongodb\driver\manager'], 'Не обнаружен MongoDB.');
+check(nativeStorageReferences('<?php // PDO Redis') === [], 'Комментарий принят за нативный клиент.');
 
 $saints = $modules['saints'];
 $organizations = $modules['organizations'];
