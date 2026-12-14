@@ -6,7 +6,7 @@ namespace ChurchCMS\Modules\Ministries;
 
 final class MinistryCatalogService
 {
-    public function __construct(private readonly MinistryRepository $repository)
+    public function __construct(private readonly MinistryStore $repository)
     {
     }
 

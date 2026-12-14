@@ -14,7 +14,7 @@ use InvalidArgumentException;
 final class MinistriesAdminController
 {
     public function __construct(
-        private readonly MinistryRepository $repository,
+        private readonly MinistryStore $repository,
         private readonly MinistryService $service,
         private readonly MinistryOrganizationAccessService $access,
     ) {

@@ -13,7 +13,7 @@ use InvalidArgumentException;
 final class MinistryService
 {
     public function __construct(
-        private readonly MinistryRepository $repository,
+        private readonly MinistryStore $repository,
         private readonly OrganizationAccessService $organizations,
     ) {
     }

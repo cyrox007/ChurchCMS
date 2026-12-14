@@ -7,7 +7,7 @@ namespace ChurchCMS\Modules\Saints;
 use ChurchCMS\Core\DatabaseManager;
 use PDO;
 
-final class SaintRepository
+final class SaintRepository implements SaintStore
 {
     public function __construct(private readonly PDO $pdo)
     {
@@ -50,6 +50,28 @@ final class SaintRepository
         );
         $statement->execute(['site_key' => $siteKey, 'status' => 'published']);
         return array_map(self::hydrate(...), $statement->fetchAll());
+    }
+
+    public function publishedPage(string $siteKey = 'default', int $offset = 0, int $limit = 50): array
+    {
+        if ($offset < 0 || $offset > PHP_INT_MAX - 200 || $limit < 1 || $limit > 200) {
+            throw new \InvalidArgumentException('Некорректные границы страницы каталога.');
+        }
+        $statement = $this->pdo->prepare(
+            'SELECT * FROM saints WHERE site_key = :site_key AND status = :status
+             ORDER BY sort_order ASC, display_name ASC, id ASC LIMIT :limit OFFSET :offset'
+        );
+        $statement->bindValue(':site_key', $siteKey);
+        $statement->bindValue(':status', 'published');
+        $statement->bindValue(':limit', $limit + 1, PDO::PARAM_INT);
+        $statement->bindValue(':offset', $offset, PDO::PARAM_INT);
+        $statement->execute();
+        $rows = $statement->fetchAll();
+        $hasMore = count($rows) > $limit;
+        return [
+            'items' => array_map(self::hydrate(...), array_slice($rows, 0, $limit)),
+            'next_offset' => $hasMore ? $offset + $limit : null,
+        ];
     }
 
     public function find(string $publicId, string $siteKey = 'default'): ?SaintRecord
