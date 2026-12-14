@@ -13,12 +13,19 @@ use InvalidArgumentException;
 
 final class MinistriesAdminController
 {
+    public function __construct(
+        private readonly MinistryRepository $repository,
+        private readonly MinistryService $service,
+        private readonly MinistryOrganizationAccessService $access,
+    ) {
+    }
+
     public function index(Request $request): never
     {
         AdminAuthorization::requirePermission($request, 'ministries.read');
 
         $userId = self::userId($request);
-        $access = MinistryOrganizationAccessService::fromDatabase();
+        $access = $this->access;
         $canManage = AdminAuthorization::can($request, 'ministries.manage');
 
         AdminShell::page(
@@ -26,7 +33,7 @@ final class MinistriesAdminController
             'admin.ministries',
             [
                 'title' => 'Служения и отделы',
-                'ministries' => MinistryRepository::fromDatabase()->adminList(
+                'ministries' => $this->repository->adminList(
                     $access->visibleOwnerPublicIds($userId, 'ministries.read'),
                 ),
                 'organizationUnits' => $canManage
@@ -46,7 +53,7 @@ final class MinistriesAdminController
     {
         AdminAuthorization::requirePermission($request, 'ministries.manage');
         $userId = self::userId($request);
-        $access = MinistryOrganizationAccessService::fromDatabase();
+        $access = $this->access;
         $owner = $access->assignableOwner(
             $userId,
             'ministries.manage',
@@ -57,7 +64,7 @@ final class MinistriesAdminController
         }
 
         try {
-            $publicId = MinistryService::fromDatabase()->createDraft(
+            $publicId = $this->service->createDraft(
                 ownerOrganizationPublicId: $owner->publicId,
                 title: (string) $request->post('title', ''),
                 shortTitle: self::nullable($request->post('short_title', null)),
@@ -80,8 +87,8 @@ final class MinistriesAdminController
     {
         AdminAuthorization::requirePermission($request, 'ministries.manage');
         $userId = self::userId($request);
-        $record = self::record($publicId);
-        $access = MinistryOrganizationAccessService::fromDatabase();
+        $record = $this->record($publicId);
+        $access = $this->access;
         if (!$access->canAccess($userId, 'ministries.manage', $record)) {
             Response::text('403 Forbidden', 403);
         }
@@ -96,7 +103,7 @@ final class MinistriesAdminController
         }
 
         try {
-            MinistryService::fromDatabase()->update(
+            $this->service->update(
                 publicId: $record->publicId,
                 ownerOrganizationPublicId: $owner->publicId,
                 title: (string) $request->post('title', ''),
@@ -119,25 +126,25 @@ final class MinistriesAdminController
 
     public function publish(Request $request, string $publicId): never
     {
-        $record = self::authorized($request, $publicId);
-        MinistryService::fromDatabase()->publish($record->publicId, $record->siteKey);
+        $record = $this->authorized($request, $publicId);
+        $this->service->publish($record->publicId, $record->siteKey);
         self::audit($request, $record->publicId, 'ministry.published');
         Response::redirectLocal('/admin/ministries?status=published');
     }
 
     public function unpublish(Request $request, string $publicId): never
     {
-        $record = self::authorized($request, $publicId);
-        MinistryService::fromDatabase()->unpublish($record->publicId, $record->siteKey);
+        $record = $this->authorized($request, $publicId);
+        $this->service->unpublish($record->publicId, $record->siteKey);
         self::audit($request, $record->publicId, 'ministry.unpublished');
         Response::redirectLocal('/admin/ministries?status=unpublished');
     }
 
-    private static function authorized(Request $request, string $publicId): MinistryRecord
+    private function authorized(Request $request, string $publicId): MinistryRecord
     {
         AdminAuthorization::requirePermission($request, 'ministries.manage');
-        $record = self::record($publicId);
-        if (!MinistryOrganizationAccessService::fromDatabase()->canAccess(
+        $record = $this->record($publicId);
+        if (!$this->access->canAccess(
             self::userId($request),
             'ministries.manage',
             $record,
@@ -147,9 +154,9 @@ final class MinistriesAdminController
         return $record;
     }
 
-    private static function record(string $publicId): MinistryRecord
+    private function record(string $publicId): MinistryRecord
     {
-        $record = MinistryRepository::fromDatabase()->find(trim($publicId));
+        $record = $this->repository->find(trim($publicId));
         if ($record === null) {
             Response::text('404 Not Found', 404);
         }

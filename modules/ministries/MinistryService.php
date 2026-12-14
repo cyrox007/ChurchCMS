@@ -4,27 +4,23 @@ declare(strict_types=1);
 
 namespace ChurchCMS\Modules\Ministries;
 
-use ChurchCMS\Core\DatabaseManager;
 use ChurchCMS\Core\HtmlSanitizer;
 use ChurchCMS\Core\Uuid;
-use ChurchCMS\Modules\Organizations\OrganizationRepository;
+use ChurchCMS\Modules\Organizations\OrganizationAccessService;
+use ChurchCMS\Modules\Organizations\OrganizationUnit;
 use InvalidArgumentException;
-use PDO;
 
 final class MinistryService
 {
-    private MinistryRepository $repository;
-    private OrganizationRepository $organizations;
-
-    public function __construct(PDO $pdo)
-    {
-        $this->repository = new MinistryRepository($pdo);
-        $this->organizations = new OrganizationRepository($pdo);
+    public function __construct(
+        private readonly MinistryRepository $repository,
+        private readonly OrganizationAccessService $organizations,
+    ) {
     }
 
     public static function fromDatabase(): self
     {
-        return new self(DatabaseManager::getInstance()->connection());
+        return new self(MinistryRepository::fromDatabase(), OrganizationAccessService::fromDatabase());
     }
 
     public function createDraft(
@@ -116,9 +112,9 @@ final class MinistryService
         $this->repository->setStatus($publicId, $status, $siteKey);
     }
 
-    private function organization(string $publicId, string $siteKey): object
+    private function organization(string $publicId, string $siteKey): OrganizationUnit
     {
-        $organization = $this->organizations->findByPublicId(trim($publicId), $siteKey);
+        $organization = $this->organizations->findUnit(trim($publicId), $siteKey);
         if ($organization === null || $organization->status !== 'active') {
             throw new InvalidArgumentException('Организация-владелец недоступна.');
         }

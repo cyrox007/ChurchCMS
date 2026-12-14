@@ -3,5 +3,26 @@
   "name": "Служения и отделы",
   "version": "0.1.0",
   "runtime": "runtime.php",
-  "capabilities": []
+  "capabilities": [],
+  "architecture": 1,
+  "disableable": true,
+  "dependencies": [
+    "organizations"
+  ],
+  "exports": [],
+  "permissions": [
+    "ministries.read",
+    "ministries.manage"
+  ],
+  "routes": {
+    "admin_ministries": "ministries.read",
+    "admin_ministries_create": "ministries.manage",
+    "admin_ministries_update": "ministries.manage",
+    "admin_ministries_publish": "ministries.manage",
+    "admin_ministries_unpublish": "ministries.manage",
+    "ministries_index": null,
+    "ministries_show": null,
+    "api_v1_ministries": null,
+    "api_v1_ministries_show": null
+  }
 }

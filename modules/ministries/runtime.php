@@ -10,6 +10,12 @@ use ChurchCMS\App\Middlewares\RequireAdminMiddleware;
 use ChurchCMS\App\Services\AdminNavigationRegistry;
 use ChurchCMS\Core\ModuleRuntimeProvider;
 use ChurchCMS\Core\Router;
+use ChurchCMS\Core\ThemeRenderer;
+use ChurchCMS\Modules\Organizations\OrganizationAccessService;
+use ChurchCMS\Modules\Ministries\MinistryRepository;
+use ChurchCMS\Modules\Ministries\MinistryService;
+use ChurchCMS\Modules\Ministries\MinistryOrganizationAccessService;
+use ChurchCMS\Modules\Ministries\MinistryCatalogService;
 use ChurchCMS\Modules\Ministries\MinistriesAdminController;
 use ChurchCMS\Modules\Ministries\MinistriesPublicApiController;
 use ChurchCMS\Modules\Ministries\MinistriesPublicController;
@@ -49,6 +55,21 @@ return new class implements ModuleRuntimeProvider {
         );
 
         $router = Router::getInstance();
+        $router->registerControllerFactory(MinistriesAdminController::class, static function (): MinistriesAdminController {
+            $repository = MinistryRepository::fromDatabase();
+            $organizations = OrganizationAccessService::fromDatabase();
+            return new MinistriesAdminController(
+                $repository,
+                new MinistryService($repository, $organizations),
+                new MinistryOrganizationAccessService($organizations),
+            );
+        });
+        $router->registerControllerFactory(MinistriesPublicController::class, static fn(): MinistriesPublicController => new MinistriesPublicController(
+            MinistryCatalogService::fromDatabase(), ThemeRenderer::fromConfig(),
+        ));
+        $router->registerControllerFactory(MinistriesPublicApiController::class, static fn(): MinistriesPublicApiController => new MinistriesPublicApiController(
+            MinistryCatalogService::fromDatabase(),
+        ));
         $router->add('GET', '/admin/ministries', [MinistriesAdminController::class, 'index'], [RequireAdminMiddleware::class], 'admin_ministries');
         $router->add('POST', '/admin/ministries', [MinistriesAdminController::class, 'create'], [RequireAdminMiddleware::class, CsrfMiddleware::class], 'admin_ministries_create');
         $router->add('POST', '/admin/ministries/{publicId}', [MinistriesAdminController::class, 'update'], [RequireAdminMiddleware::class, CsrfMiddleware::class], 'admin_ministries_update');
