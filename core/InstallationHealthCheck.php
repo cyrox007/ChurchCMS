@@ -31,9 +31,9 @@ final class InstallationHealthCheck
         $installed = Config::get('installation.completed', false) === true;
 
         $checks = [
-            'php' => version_compare(
+            'php' => PlatformRequirements::supported() && version_compare(
                 PHP_VERSION,
-                (string) Config::get('app.php_min', '8.3'),
+                (string) Config::get('app.php_min', PlatformRequirements::PHP_MIN),
                 '>='
             ),
             'installation' => $installed,
