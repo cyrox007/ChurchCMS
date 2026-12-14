@@ -68,10 +68,10 @@ jobs:
       - name: Получить исходный код
         uses: actions/checkout@v4
 
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.6'
           extensions: pdo, pdo_pgsql, mbstring, openssl
           coverage: none
 
