@@ -52,6 +52,10 @@ jobs:
           sudo cp deploy/nginx/churchcms.conf.example /etc/nginx/conf.d/churchcms.conf
           sudo mkdir -p /var/www/churchcms/.well-known/acme-challenge
           printf 'acme-ok\n' | sudo tee /var/www/churchcms/.well-known/acme-challenge/probe >/dev/null
+          for file in .env index.php.bak dump.sql .well-known/acme-challenge/bad.php; do
+            printf 'SYNTHETIC_PRIVATE_MARKER\n' | sudo tee "/var/www/churchcms/$file" >/dev/null
+          done
+          sudo ln -sfn /var/www/churchcms/.env /var/www/churchcms/.well-known/acme-challenge/secret-link
           sudo nginx -t
 
       - name: Проверить HTTP, HTTPS и защиту внутренних путей
@@ -79,4 +83,18 @@ jobs:
           code="$(curl -ksS -o /dev/null -w '%{http_code}' --resolve churchcms.example:443:127.0.0.1 https://churchcms.example/example.php)"
           test "$code" = "404"
 
-          echo "Nginx production profile smoke OK"
+          for path in /.env /index.php.bak /dump.sql /core.php/extra /.well-known/acme-challenge/bad.php /.well-known/acme-challenge/secret-link; do
+            code="$(curl -ksS -o /tmp/churchcms-nginx-body -w '%{http_code}' --resolve churchcms.example:443:127.0.0.1 "https://churchcms.example${path}")"
+            [[ "$code" == 403 || "$code" == 404 ]]
+            ! grep -q SYNTHETIC_PRIVATE_MARKER /tmp/churchcms-nginx-body
+          done
+
+          for scheme in http https; do
+            if [[ "$scheme" == https ]]; then
+              body="$(curl -ksS --resolve churchcms.example:443:127.0.0.1 https://churchcms.example/.well-known/acme-challenge/probe)"
+            else
+              body="$(curl -sS -H 'Host: churchcms.example' http://127.0.0.1/.well-known/acme-challenge/probe)"
+            fi
+            test "$body" = 'acme-ok'
+          done
+          echo "HTTP-проверка профиля Nginx пройдена."
