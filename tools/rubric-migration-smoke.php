@@ -126,7 +126,7 @@ try {
         $file = $package . '/' . $path;
         $files[] = ['path' => $path, 'bytes' => filesize($file), 'sha256' => hash_file('sha256', $file)];
     }
-    $manifest = ['format' => 'churchcms-update-v1', 'from_version' => $version, 'version' => $newVersion, 'php_min' => '8.3', 'files' => $files, 'deleted_files' => []];
+    $manifest = ['format' => 'churchcms-update-v1', 'from_version' => $version, 'version' => $newVersion, 'php_min' => '8.6', 'files' => $files, 'deleted_files' => []];
     check(openssl_sign(UpdatePackageSignatureVerifier::payload($manifest), $signature, $key, OPENSSL_ALGO_SHA256), 'Не подписан тестовый пакет.');
     $manifest['signature'] = ['algorithm' => 'openssl-sha256', 'key_id' => 'rubric-ci', 'value' => base64_encode($signature)];
     file_put_contents($package . '/manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR));
