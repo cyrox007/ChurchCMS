@@ -150,6 +150,10 @@ jobs:
           PHP
           php bin/migrate.php
 
+      - name: Разрешить тестовый триггер отказа в изолированной MySQL
+        if: matrix.driver == 'mysql'
+        run: docker exec "${{ job.services.database.id }}" mysql -uroot -proot -e 'SET GLOBAL log_bin_trust_function_creators = 1'
+
       - name: Проверить обновление и возврат схемы рубрик
         env:
           CHURCHCMS_RUBRIC_MIGRATION_SMOKE: '1'
