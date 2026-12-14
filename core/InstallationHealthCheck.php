@@ -87,7 +87,7 @@ final class InstallationHealthCheck
     private function databaseAvailable(): bool
     {
         try {
-            return $this->database->connection()->query('SELECT 1') !== false;
+            return $this->database->available();
         } catch (Throwable) {
             return false;
         }
