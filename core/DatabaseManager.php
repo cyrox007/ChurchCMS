@@ -195,10 +195,16 @@ final class DatabaseManager implements StorageRuntime
     public function transaction(callable $callback): mixed
     {
         $pdo = $this->connection();
+        if ($pdo->inTransaction()) {
+            throw new RuntimeException('Вложенная атомарная операция не допускается: используйте внешнюю границу транзакции.');
+        }
         $pdo->beginTransaction();
 
         try {
             $result = $callback($pdo);
+            if (!$pdo->inTransaction()) {
+                throw new RuntimeException('Сценарий нарушил границу транзакции. Не выполняйте DDL или commit внутри операции.');
+            }
             $pdo->commit();
             return $result;
         } catch (Throwable $e) {

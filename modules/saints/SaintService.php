@@ -104,7 +104,8 @@ final class SaintService
 
     private function setStatus(string $publicId, string $status, string $siteKey, ?int $expectedVersion): void
     {
-        if ($this->repository->find($publicId, $siteKey) === null) {
+        $current = $this->repository->find($publicId, $siteKey);
+        if ($current === null) {
             throw new InvalidArgumentException('Карточка святого не найдена.');
         }
         $this->repository->setStatus($publicId, $status, $siteKey, $expectedVersion ?? $current->editVersion);

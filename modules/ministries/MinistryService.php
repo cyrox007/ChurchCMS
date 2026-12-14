@@ -109,7 +109,8 @@ final class MinistryService
 
     private function setStatus(string $publicId, string $status, string $siteKey, ?int $expectedVersion): void
     {
-        if ($this->repository->find($publicId, $siteKey) === null) {
+        $current = $this->repository->find($publicId, $siteKey);
+        if ($current === null) {
             throw new InvalidArgumentException('Служение не найдено.');
         }
         $this->repository->setStatus($publicId, $status, $siteKey, $expectedVersion ?? $current->editVersion);
