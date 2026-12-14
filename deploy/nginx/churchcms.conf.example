@@ -88,7 +88,7 @@ server {
     }
 
     # Любые другие прямые обращения к *.php запрещены.
-    location ~* \.(?:php[0-9]*|phtml|phar)(?:[./;]|$) {
+    location ~* "\.(?:php[0-9]*|phtml|phar)(?:[./;]|$)" {
         return 404;
     }
 }
