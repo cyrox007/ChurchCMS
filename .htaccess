@@ -10,6 +10,8 @@ AcceptPathInfo Off
     RewriteRule ^(?:index|install)\.php$ - [END]
     RewriteCond %{REQUEST_FILENAME} -f
     RewriteCond %{REQUEST_FILENAME} !-l
+    RewriteCond %{DOCUMENT_ROOT}/.well-known !-l
+    RewriteCond %{DOCUMENT_ROOT}/.well-known/acme-challenge !-l
     RewriteRule ^\.well-known/acme-challenge/[A-Za-z0-9_-]+$ - [END]
 
     # Скрытые компоненты пути, служебные каталоги и прямые PHP-адреса.
