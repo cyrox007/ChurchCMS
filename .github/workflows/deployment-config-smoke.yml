@@ -7,6 +7,7 @@ on:
       - main
     paths:
       - 'deploy/**'
+      - '.htaccess'
       - 'docs/DEPLOYMENT.md'
       - 'tools/deployment-config-smoke.php'
       - '.github/workflows/deployment-config-smoke.yml'

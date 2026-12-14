@@ -8,7 +8,8 @@ server {
 
     root /var/www/churchcms;
 
-    location ^~ /.well-known/acme-challenge/ {
+    location ~ ^/\.well-known/acme-challenge/[A-Za-z0-9_-]+$ {
+        disable_symlinks on from=$document_root;
         try_files $uri =404;
     }
 
@@ -40,7 +41,13 @@ server {
     # Включайте HSTS только после проверки постоянной работы HTTPS для домена.
     # add_header Strict-Transport-Security "max-age=31536000" always;
 
-    location ~ /\.(?!well-known/) {
+    # На HTTPS разрешены только действительные имена токенов ACME.
+    location ~ ^/\.well-known/acme-challenge/[A-Za-z0-9_-]+$ {
+        disable_symlinks on from=$document_root;
+        try_files $uri =404;
+    }
+
+    location ~ /\. {
         deny all;
     }
 
@@ -62,8 +69,14 @@ server {
         fastcgi_hide_header X-Powered-By;
     }
 
-    # Все обычные URL обслуживаются единым front controller.
+    # Прямой index.php использует тот же обработчик, что и обычные URL.
+    location = /index.php {
+        rewrite ^ / last;
+    }
+
+    # Все обычные URL обслуживаются единой точкой входа, а не произвольными файлами.
     location / {
+        if (-f $request_filename) { return 403; }
         include fastcgi_params;
         fastcgi_param SCRIPT_FILENAME $document_root/index.php;
         fastcgi_param SCRIPT_NAME /index.php;
@@ -75,7 +88,7 @@ server {
     }
 
     # Любые другие прямые обращения к *.php запрещены.
-    location ~ \.php$ {
+    location ~* "\.(?:php[0-9]*|phtml|phar)(?:[./;]|$)" {
         return 404;
     }
 }

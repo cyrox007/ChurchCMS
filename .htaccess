@@ -1,28 +1,37 @@
-# ChurchCMS: правила для Apache / Open Server Panel.
-# Статические существующие файлы Apache отдаёт напрямую,
-# остальные запросы передаются единой точке входа CMS.
-
+# ChurchCMS: Apache 2.4 / Open Server Panel. Корень приложения закрыт по умолчанию.
 Options -Indexes -MultiViews
 DirectoryIndex index.php
+AcceptPathInfo Off
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
-    # Внутренние каталоги не должны быть доступны напрямую из браузера.
-    RewriteRule ^(?:\.git|\.github|\.osp|app|bin|config|core|database|deploy|docs|legacy|modules|storage|themes|tools)(?:/|$) - [F,L,NC]
+    # Только две PHP-точки входа и существующий ACME-токен.
+    RewriteRule ^(?:index|install)\.php$ - [END]
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteCond %{REQUEST_FILENAME} !-l
+    RewriteCond %{DOCUMENT_ROOT}/.well-known !-l
+    RewriteCond %{DOCUMENT_ROOT}/.well-known/acme-challenge !-l
+    RewriteRule ^\.well-known/acme-challenge/[A-Za-z0-9_-]+$ - [END]
 
-    # Существующие публичные файлы и каталоги Apache обслуживает сам.
+    # Скрытые компоненты пути, служебные каталоги и прямые PHP-адреса.
+    RewriteRule (?:^|/)\. - [F,END]
+    RewriteRule ^(?:app|bin|config|core|database|deploy|docs|legacy|modules|storage|themes|tools)(?:/|$) - [F,END,NC]
+    RewriteRule \.(?:php[0-9]*|phtml|phar)(?:[./;]|$) - [F,END,NC]
+
+    # Любой иной существующий файл или каталог является внутренним.
+    # Корневой URL обрабатывается отдельно, поскольку сам корень — каталог.
+    RewriteRule ^$ index.php [END,QSA]
     RewriteCond %{REQUEST_FILENAME} -f [OR]
-    RewriteCond %{REQUEST_FILENAME} -d
-    RewriteRule ^ - [L]
+    RewriteCond %{REQUEST_FILENAME} -d [OR]
+    RewriteCond %{REQUEST_FILENAME} -l
+    RewriteRule ^ - [F,END]
 
-    # Маршруты ChurchCMS, включая /_theme-asset, /admin/* и публичные страницы.
-    RewriteRule ^ index.php [L,QSA]
+    # В том числе /_theme-asset, /admin/* и публичные медиа-маршруты.
+    RewriteRule ^ index.php [END,QSA]
 </IfModule>
 
 <IfModule !mod_rewrite.c>
-    # Без mod_rewrite приложение не сможет обслуживать красивые URL и ресурсы темы.
-    <IfModule mod_dir.c>
-        FallbackResource /index.php
-    </IfModule>
+    # FallbackResource не защищает существующие файлы: запрещаем весь доступ.
+    Require all denied
 </IfModule>
