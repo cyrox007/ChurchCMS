@@ -353,7 +353,7 @@ final class UpdatePackageStager
 
         if (
             $phpMin === ''
-            || version_compare($phpMin, '8.3', '<')
+            || version_compare($phpMin, PlatformRequirements::PHP_MIN, '<')
             || version_compare(PHP_VERSION, $phpMin, '<')
         ) {
             throw new RuntimeException('Текущая версия PHP несовместима с пакетом обновления.');
