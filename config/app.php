@@ -6,7 +6,7 @@ return [
     'app' => [
         'name' => 'ChurchCMS',
         'version' => '0.1.0-dev',
-        'php_min' => '8.3',
+        'php_min' => '8.6',
         'timezone' => 'Europe/Moscow',
         'locale' => 'ru',
         'url' => 'http://localhost',
