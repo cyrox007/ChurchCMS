@@ -30,7 +30,7 @@ php tools/performance/reference-host.php \
 ```bash
 php tools/performance/reference-host.php \
   --web-server='nginx/1.26.3' \
-  --php-runtime='PHP 8.3.35 FPM' \
+  --php-runtime='PHP 8.6.0 FPM' \
   --database='PostgreSQL 16.10' \
   --storage='NVMe SSD, 40 GiB' \
   --output=/tmp/churchcms-reference-host.json

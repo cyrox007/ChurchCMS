@@ -11,7 +11,7 @@ Workflow `.github/workflows/release-candidate-gate.yml` заново прове�
 Обязательные контуры:
 
 1. **Предрелизный аудит**
-   - PHP 8.3+;
+   - PHP 8.6+;
    - обязательные расширения;
    - синтаксис PHP;
    - валидность миграций;
@@ -69,7 +69,7 @@ Workflow `.github/workflows/release-candidate-gate.yml` заново прове�
 Релизный кандидат дополнительно опирается на уже проверенный production-пакет:
 
 - `deploy/nginx/churchcms.conf.example` — HTTPS, ACME, закрытие внутренних путей и единый front controller;
-- `deploy/php-fpm/churchcms.conf.example` — отдельный PHP-FPM 8.3 pool;
+- `deploy/php-fpm/churchcms.conf.example` — отдельный PHP-FPM 8.6 pool;
 - `deploy/cron/churchcms.example` — фоновые задачи с `flock`;
 - `docs/DEPLOYMENT.md` — установка, права, БД, TLS, cron, backup/update и post-deploy checklist.
 

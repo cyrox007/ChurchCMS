@@ -64,7 +64,7 @@ server {
         fastcgi_param SCRIPT_NAME /install.php;
         fastcgi_param HTTPS on;
         fastcgi_param HTTP_PROXY "";
-        fastcgi_pass unix:/run/php/php8.3-fpm-churchcms.sock;
+        fastcgi_pass unix:/run/php/php8.6-fpm-churchcms.sock;
         fastcgi_read_timeout 300s;
         fastcgi_hide_header X-Powered-By;
     }
@@ -82,7 +82,7 @@ server {
         fastcgi_param SCRIPT_NAME /index.php;
         fastcgi_param HTTPS on;
         fastcgi_param HTTP_PROXY "";
-        fastcgi_pass unix:/run/php/php8.3-fpm-churchcms.sock;
+        fastcgi_pass unix:/run/php/php8.6-fpm-churchcms.sock;
         fastcgi_read_timeout 300s;
         fastcgi_hide_header X-Powered-By;
     }

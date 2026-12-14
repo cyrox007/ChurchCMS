@@ -6,7 +6,7 @@
 
 - `server_name churchcms.local` на реальный домен;
 - `root /var/www/churchcms` на абсолютный путь установки;
-- `fastcgi_pass unix:/run/php/php8.3-fpm.sock` на фактический socket или TCP endpoint PHP-FPM.
+- `fastcgi_pass unix:/run/php/php8.6-fpm.sock` на фактический socket или TCP endpoint PHP-FPM.
 
 ## Front controller
 

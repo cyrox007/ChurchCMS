@@ -13,7 +13,7 @@ No Composer or shell access is required for the normal fresh-install path.
 
 ## Step 1 — automatic check
 
-The installer checks PHP 8.3+, PDO, a supported DB driver, DOM, fileinfo, crypto/password functions, writable configuration/storage paths and the ChurchCMS core.
+The installer checks PHP 8.6+, PDO, a supported DB driver, DOM, fileinfo, crypto/password functions, writable configuration/storage paths and the ChurchCMS core.
 
 The operator sees plain green/red results rather than PHP diagnostics.
 
@@ -59,7 +59,7 @@ After setup, `/health` acts as the installation/readiness endpoint.
 
 It checks:
 
-- the configured PHP minimum (PHP 8.3+);
+- the configured PHP minimum (PHP 8.6+);
 - that installation is marked complete;
 - that the generated application secret is a valid 256-bit key;
 - writable runtime storage directories;

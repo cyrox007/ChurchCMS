@@ -126,7 +126,7 @@ if [[ "$application" == --application ]]; then
     mkdir -p "$web" "$tmp/sessions"
     cp -a "$root/." "$web/"
     port=18080
-    php_module="${APACHE_PHP_MODULE:-$modules/libphp8.3.so}"
+    php_module="${APACHE_PHP_MODULE:-$modules/libphp8.6.so}"
     test -f "$php_module"
     start_server yes include
     base="http://127.0.0.1:$port"

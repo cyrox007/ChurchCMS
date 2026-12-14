@@ -339,6 +339,9 @@ final class UpdatePackageStager
         $fromVersion = trim((string) ($manifest['from_version'] ?? ''));
         $version = trim((string) ($manifest['version'] ?? ''));
         $phpMin = trim((string) ($manifest['php_min'] ?? ''));
+        if (preg_match('/^[0-9]+\.[0-9]+$/D', $phpMin) === 1) {
+            $phpMin .= '.0';
+        }
 
         if ($fromVersion === '' || $fromVersion !== $currentVersion) {
             throw new RuntimeException('Пакет обновления не предназначен для текущей версии ChurchCMS.');

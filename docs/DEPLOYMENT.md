@@ -1,12 +1,12 @@
 # Production-развёртывание ChurchCMS
 
-Документ описывает рекомендуемое развёртывание ChurchCMS на обычном Linux VPS с Nginx, PHP-FPM 8.3+ и PostgreSQL либо MySQL. Примеры используют каталог `/var/www/churchcms`, системного пользователя `churchcms` и домен `churchcms.example`.
+Документ описывает рекомендуемое развёртывание ChurchCMS на обычном Linux VPS с Nginx, PHP-FPM 8.6+ и PostgreSQL либо MySQL. Примеры используют каталог `/var/www/churchcms`, системного пользователя `churchcms` и домен `churchcms.example`.
 
 ## 1. Требования
 
 Минимально необходимы:
 
-- PHP 8.3+ CLI и PHP-FPM;
+- PHP 8.6+ CLI и PHP-FPM;
 - PDO и драйвер выбранной БД (`pdo_pgsql` либо `pdo_mysql`);
 - OpenSSL;
 - Fileinfo;
@@ -76,15 +76,15 @@ deploy/php-fpm/churchcms.conf.example
 Скопируйте его в каталог пулов PHP-FPM вашей системы, например:
 
 ```bash
-sudo cp deploy/php-fpm/churchcms.conf.example /etc/php/8.3/fpm/pool.d/churchcms.conf
-sudo php-fpm8.3 -t
-sudo systemctl reload php8.3-fpm
+sudo cp deploy/php-fpm/churchcms.conf.example /etc/php/8.6/fpm/pool.d/churchcms.conf
+sudo php-fpm8.6 -t
+sudo systemctl reload php8.6-fpm
 ```
 
 Шаблон использует отдельный сокет:
 
 ```text
-/run/php/php8.3-fpm-churchcms.sock
+/run/php/php8.6-fpm-churchcms.sock
 ```
 
 Лимиты загрузки согласованы с максимальным размером Media в ChurchCMS: `upload_max_filesize=512M`, `post_max_size=520M`. При уменьшении лимита приложения уменьшите также лимиты PHP-FPM и Nginx.
@@ -140,7 +140,7 @@ HSTS в шаблоне намеренно закомментирован. Вкл
 
 Разрешены только `index.php`, `install.php` и существующий ACME-токен с именем из букв, цифр, дефиса и подчёркивания. Прямой доступ к прочим существующим файлам и каталогам, скрытым путям и произвольным PHP-точкам входа закрыт. Публичные ресурсы темы и медиа обслуживаются маршрутизацией CMS, а не прямой выдачей внутренних файлов. Для Nginx аналогично разрешены только PHP-точки входа и строго ограниченный ACME-маршрут.
 
-Перед вводом в эксплуатацию проверьте `apachectl -t` (в Windows — соответствующий `httpd -t`), затем HTTP-ответы: `/`, `/install.php` (до установки), `/admin/login`, ресурсы `/_theme-asset` и разрешённые медиа. Запросы к `/.git/config`, `/.env`, `/config/local.php`, `/storage`, `/core.php` и тестовым резервным файлам должны получать 403/404 без содержимого. Не создавайте настоящие секреты для этой проверки. В изолированном тестовом окружении Linux запустите `bash tools/apache-http-smoke.sh`. Вариант `--application` дополнительно проверяет установщик, вход, CSS и выдачу медиа; он требует отдельной пустой тестовой PostgreSQL (реквизиты существующего RC-теста) и Apache с PHP 8.3. Никогда не направляйте этот тест на рабочую БД.
+Перед вводом в эксплуатацию проверьте `apachectl -t` (в Windows — соответствующий `httpd -t`), затем HTTP-ответы: `/`, `/install.php` (до установки), `/admin/login`, ресурсы `/_theme-asset` и разрешённые медиа. Запросы к `/.git/config`, `/.env`, `/config/local.php`, `/storage`, `/core.php` и тестовым резервным файлам должны получать 403/404 без содержимого. Не создавайте настоящие секреты для этой проверки. В изолированном тестовом окружении Linux запустите `bash tools/apache-http-smoke.sh`. Вариант `--application` дополнительно проверяет установщик, вход, CSS и выдачу медиа; он требует отдельной пустой тестовой PostgreSQL (реквизиты существующего RC-теста) и Apache с PHP 8.6. Никогда не направляйте этот тест на рабочую БД.
 
 ## 6. Первая установка
 
@@ -268,7 +268,7 @@ Schema-changing обновления ChurchCMS принимаются тольк
 После первой установки и после инфраструктурных изменений проверьте:
 
 ```bash
-sudo php-fpm8.3 -t
+sudo php-fpm8.6 -t
 sudo nginx -t
 sudo -u churchcms php /var/www/churchcms/bin/migrate.php validate
 sudo -u churchcms php /var/www/churchcms/bin/theme-check.php
