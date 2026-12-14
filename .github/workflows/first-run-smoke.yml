@@ -9,6 +9,10 @@ on:
       - 'index.php'
       - 'install.php'
       - '.htaccess'
+      - 'deploy/apache/**'
+      - 'tools/apache-http-smoke.sh'
+      - 'tools/release-candidate-installer.sh'
+      - 'tools/media-public-blob-smoke.php'
       - '.github/workflows/first-run-smoke.yml'
   workflow_dispatch:
 
@@ -31,18 +35,6 @@ jobs:
 
       - name: Проверить синтаксис точки входа
         run: php -l index.php
-
-      - name: Проверить правила Apache
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -f .htaccess
-          grep -Fq 'RewriteEngine On' .htaccess
-          grep -Fq 'RewriteCond %{REQUEST_FILENAME} -f [OR]' .htaccess
-          grep -Fq 'RewriteCond %{REQUEST_FILENAME} -d' .htaccess
-          grep -Fq 'RewriteRule ^ index.php [L,QSA]' .htaccess
-          grep -Fq '/_theme-asset' .htaccess
-          grep -Fq 'FallbackResource /index.php' .htaccess
 
       - name: Проверить автоматический переход в мастер установки
         shell: bash
@@ -85,3 +77,35 @@ jobs:
             head -n 40 /tmp/churchcms-installer.html
             exit 1
           fi
+
+  apache-http:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: churchcms
+          POSTGRES_USER: churchcms
+          POSTGRES_PASSWORD: churchcms
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+      - name: Подготовить Apache и PHP для HTTP-проверки
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apache2 libapache2-mod-php8.3 php8.3-cli php8.3-pgsql php8.3-xml php8.3-gd php8.3-curl php8.3-mbstring postgresql-client
+          sudo update-alternatives --set php /usr/bin/php8.3
+      - name: Проверить синтаксис тестов
+        run: |
+          bash -n tools/apache-http-smoke.sh
+          bash -n tools/release-candidate-installer.sh
+          php -l tools/media-public-blob-smoke.php
+      - name: Проверить защиту и реальное приложение через Apache
+        run: bash tools/apache-http-smoke.sh --application
