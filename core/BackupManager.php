@@ -67,7 +67,7 @@ final class BackupManager
                 'format' => self::FORMAT,
                 'created_at' => gmdate(DATE_ATOM),
                 'app_version' => (string) Config::get('app.version', ''),
-                'php_min' => (string) Config::get('app.php_min', '8.3'),
+                'php_min' => (string) Config::get('app.php_min', PlatformRequirements::PHP_MIN),
                 'files' => $files,
                 'database' => $database,
                 'media' => $media,

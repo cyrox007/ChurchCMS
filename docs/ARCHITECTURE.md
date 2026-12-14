@@ -2,7 +2,7 @@
 
 ## Baseline
 
-ChurchCMS targets PHP 8.3+ and intentionally has no mandatory third-party runtime dependencies.
+ChurchCMS targets PHP 8.6+ and intentionally has no mandatory third-party runtime dependencies.
 
 The core architecture follows the proven standalone patterns used in the Notes project while removing Notes-specific workspace, licensing and application-domain concerns.
 
@@ -83,7 +83,7 @@ Profiles such as Parish, Cathedral and Education are compositions of modules, no
 
 ## Security defaults
 
-- PHP 8.3 minimum.
+- PHP 8.6 minimum.
 - Front controller routing.
 - No passwords or credentials in source control.
 - Prepared SQL.
@@ -115,3 +115,23 @@ Public endpoints expose only published content. Trusted partner endpoints use hi
 Outbound entities are explicit `ApiResource` projections; domain models/database rows are never serialized directly.
 
 See `docs/API.md`.
+
+
+## Стандарт языка PHP 8.6
+
+Минимальная версия — 8.6.0; используем актуальное исправляющее обновление ветки 8.6. Общий ранний барьер PlatformRequirements применяется до автозагрузки, конфигурации и работы с данными. Файлы точек входа и самого барьера сохраняют синтаксис, читаемый PHP 8.3–8.5, только для корректного сообщения об отказе.
+
+| Возможности | Решение |
+|---|---|
+| Строгие типы, типизированные свойства/параметры/результаты, constructor promotion, match, nullsafe, union/intersection/DNF, never, enums, readonly-модели, генераторы, first-class callable | Использовать по смыслу контракта; не ослаблять проверку типов и инварианты |
+| Randomizer, random_bytes, password_hash | Криптографически стойкий источник для секретов; существующий random_bytes сохраняется |
+| PHP 8.3: Override, json_validate | Override уместен для реализуемых/переопределяемых методов; json_validate только для проверки без последующего декодирования |
+| PHP 8.4: property hooks, асимметричная видимость, lazy objects, Dom\\HTMLDocument, array_find/find_key/any/all | По необходимости; не прятать I/O, не заменять очистку HTML парсером, не переписывать рабочий код ради синтаксиса |
+| PHP 8.5: clone-with, pipe, NoDiscard, Override свойств, URI | По необходимости, с сохранением инвариантов, проверкой результата и отдельной защитой SSRF |
+| PHP 8.6: частичное применение функций, Duration, clamp, SortDirection, readonly defaults, Override констант, DocComments параметров, __debugInfo enum | По необходимости; Duration для интервалов, SortDirection с белым списком полей, диагностический вывод без секретов |
+| StreamException/StreamError, Io\\Poll, PDO_PGSQL ATTR_CHUNK_SIZE, CURLOPT_SEEKFUNCTION/CURLINFO_SIZE_DELIVERED, IntlNumberRangeFormatter, новые проверки Unicode | Использовать только в соответствующих сценариях и после проверки доступности расширения/библиотеки; блокирующий PDO не выдавать за асинхронный |
+| TLS session resumption, 0-RTT, удалённый Fileinfo | 0-RTT не применять к изменяющим состояние запросам; удалённый Fileinfo без проверенного транспорта и SSRF-защиты не использовать |
+
+Не вводить обязательные расширения для ещё не реализованных адаптеров. Сейчас требуется драйвер фактически выбранной SQL-БД; остальные контракты относятся к #238–242. Для внешних интеграций, производных изображений и других дополнительных возможностей проверяются соответствующие расширения и библиотеки.
+
+Автоматические проверки PHP 8.6 выявляют ошибки синтаксиса и устаревшие конструкции. PHP 8.3–8.5 используются в отдельном сценарии только для проверки отказа. Запрещены глобальное скрытие E_DEPRECATED, неявно nullable-параметры, новые динамические свойства без явной модели и return внутри finally. Объекты cURL и GD освобождаются без устаревших функций закрытия. При изменении кода учитывать официальные руководства https://www.php.net/manual/en/migration84.php , https://www.php.net/manual/en/migration85.php и https://www.php.net/manual/en/migration86.php .

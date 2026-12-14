@@ -301,7 +301,7 @@ final class MediaS3ArchiveBackend implements MediaArchiveBackend
             }
             $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
         } finally {
-            curl_close($curl);
+            unset($curl);
         }
 
         if (!in_array($status, $expectedStatus, true)) {

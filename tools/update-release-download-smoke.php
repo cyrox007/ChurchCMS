@@ -52,7 +52,7 @@ $manifest = [
         '',
     ),
     'version' => '999.3.0-ci',
-    'php_min' => '8.3',
+    'php_min' => '8.6',
     'files' => [[
         'path' => 'core/Uuid.php',
         'bytes' => strlen($payload),

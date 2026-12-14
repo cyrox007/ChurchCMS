@@ -505,8 +505,8 @@ final class UpdateReleaseDownloader
                 CURLOPT_FOLLOWLOCATION => false,
                 CURLOPT_CONNECTTIMEOUT => 8,
                 CURLOPT_TIMEOUT => 30,
-                CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
-                CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
+                CURLOPT_PROTOCOLS_STR => 'https',
+                CURLOPT_REDIR_PROTOCOLS_STR => 'https',
                 CURLOPT_SSL_VERIFYPEER => true,
                 CURLOPT_SSL_VERIFYHOST => 2,
                 CURLOPT_USERAGENT => 'ChurchCMS Updater/0.1',
@@ -543,7 +543,7 @@ final class UpdateReleaseDownloader
                 );
                 $error = curl_error($ch);
             } finally {
-                curl_close($ch);
+                unset($ch);
             }
 
             if ($ok !== false && $status === 200) {

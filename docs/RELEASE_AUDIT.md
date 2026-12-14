@@ -8,7 +8,7 @@ php bin/release-audit.php
 
 Он проверяет:
 
-- PHP 8.3 или новее;
+- PHP 8.6 или новее;
 - обязательные расширения `json`, `openssl`, `pdo`;
 - синтаксис всех PHP-файлов репозитория;
 - целостность набора миграций;
@@ -24,7 +24,7 @@ php bin/release-audit.php
 - PostgreSQL runtime, backup/restore и обновление со schema rollback;
 - MySQL migrations/readiness;
 - подписанный code-only updater;
-- PHP 8.3 lint/runtime/theme checks;
+- PHP 8.6 lint/runtime/theme checks;
 - production deployment profile: Nginx HTTPS, PHP-FPM и фоновые задачи;
 - приходской/кафедральный и образовательный профили;
 - федерация и внешнее распространение;
