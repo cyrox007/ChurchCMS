@@ -13,7 +13,7 @@ No Composer or shell access is required for the normal fresh-install path.
 
 ## Step 1 — automatic check
 
-The installer checks PHP 8.6+, PDO, a supported DB driver, DOM, fileinfo, crypto/password functions, writable configuration/storage paths and the ChurchCMS core.
+Установщик проверяет PHP 8.6+, PDO, драйвер выбранной БД, DOM, Fileinfo, криптографические функции и функции паролей, права на запись конфигурации и служебных каталогов. При PHP ниже 8.6.0 запрос останавливается до загрузки конфигурации и создания базы; CLI возвращает код 1, веб-сервер — HTTP 503. Проверяйте версии PHP CLI и веб-сервера отдельно. При прямой отправке формы с отсутствующими требованиями установка также прекращается до изменения базы.
 
 The operator sees plain green/red results rather than PHP diagnostics.
 
