@@ -8,7 +8,7 @@ use PDO;
 use RuntimeException;
 use Throwable;
 
-final class DatabaseRestoreManager
+final class DatabaseRestoreManager implements StorageRestore
 {
     private const BACKUP_ID_PATTERN = '/^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}$/D';
 

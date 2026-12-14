@@ -11,7 +11,7 @@ use PDO;
 use RuntimeException;
 use Throwable;
 
-final class BackupManager
+final class BackupManager implements StorageBackup
 {
     private const FORMAT = 'churchcms-backup-v1';
     private const BACKUP_ID_PATTERN = '/^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}$/D';

@@ -8,7 +8,7 @@ use PDO;
 use RuntimeException;
 use Throwable;
 
-final class MigrationRunner
+final class MigrationRunner implements StorageMigrations
 {
     public function __construct(
         private readonly DatabaseManager $database,
