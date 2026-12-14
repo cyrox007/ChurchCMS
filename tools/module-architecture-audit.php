@@ -1,0 +1,217 @@
+<?php
+
+declare(strict_types=1);
+
+use ChurchCMS\Core\ModuleManifest;
+use ChurchCMS\Core\ModuleRegistry;
+use ChurchCMS\Core\Router;
+
+$root = dirname(__DIR__);
+require_once $root . '/core/ModuleManifest.php';
+require_once $root . '/core/ModuleRegistry.php';
+require_once $root . '/core/Router.php';
+
+function check(bool $ok, string $message): void
+{
+    if (!$ok) {
+        throw new RuntimeException($message);
+    }
+}
+
+function rejects(callable $action, string $message): void
+{
+    try {
+        $action();
+    } catch (RuntimeException) {
+        return;
+    }
+    throw new RuntimeException($message);
+}
+
+/** @return list<string> */
+function moduleNames(string $source): array
+{
+    $names = [];
+    foreach (token_get_all($source) as $token) {
+        if (is_array($token) && in_array($token[0], [T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)) {
+            $name = ltrim($token[1], '\\');
+            if (str_starts_with(strtolower($name), 'churchcms\\modules\\')) {
+                $names[] = $name;
+            }
+        }
+    }
+    return array_values(array_unique($names));
+}
+
+/** @return list<string> */
+function boundaryErrors(ModuleManifest $source, ModuleManifest $target, string $name): array
+{
+    if ($source->id() === $target->id()) {
+        return [];
+    }
+    $errors = [];
+    if (!in_array($target->id(), $source->dependencies(), true)) {
+        $errors[] = 'Не объявлена зависимость ' . $target->id();
+    }
+    if (!in_array($name, $target->exports(), true)) {
+        $errors[] = 'Закрытый класс ' . $name;
+    }
+    return $errors;
+}
+
+/** Находит путь возврата от зависимости к источнику, включая косвенные циклы. */
+function reaches(array $graph, string $from, string $to, array &$visited): bool
+{
+    if ($from === $to) {
+        return true;
+    }
+    if (isset($visited[$from])) {
+        return false;
+    }
+    $visited[$from] = true;
+    foreach (array_keys($graph[$from] ?? []) as $next) {
+        if (reaches($graph, $next, $to, $visited)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+$registry = ModuleRegistry::boot($root . '/modules');
+$modules = $registry->all();
+$owners = [];
+$files = [];
+$graph = [];
+foreach ($modules as $id => $manifest) {
+    $graph[$id] = [];
+    $directory = dirname($manifest->manifestPath());
+    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS));
+    foreach ($iterator as $file) {
+        if (!$file->isFile() || $file->isLink() || $file->getExtension() !== 'php') {
+            continue;
+        }
+        $path = $file->getPathname();
+        $source = file_get_contents($path);
+        check(is_string($source), 'Не прочитан файл модуля: ' . $path);
+        $files[$id][$path] = $source;
+        // Классы текущей структуры размещены по одному в одноимённых файлах.
+        if (preg_match('/\bnamespace\s+(ChurchCMS\\\\Modules\\\\[A-Za-z0-9_\\\\]+)\s*;/i', $source, $match) === 1
+            && preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $file->getBasename('.php')) === 1) {
+            $namespace = strtolower($match[1]);
+            $class = $namespace . '\\' . strtolower($file->getBasename('.php'));
+            check(!isset($owners[$class]) || $owners[$class] === $id, 'Неоднозначный владелец класса: ' . $class);
+            $owners[$class] = $id;
+        }
+    }
+}
+
+$errors = [];
+$legacy = [];
+foreach ($modules as $id => $manifest) {
+    foreach ($files[$id] ?? [] as $path => $source) {
+        foreach (moduleNames($source) as $name) {
+            $target = $owners[strtolower($name)] ?? null;
+            if ($target === null) {
+                // Само объявление namespace не является зависимостью.
+                if (preg_match('/\bnamespace\s+' . preg_quote($name, '/') . '\s*;/i', $source) === 1) {
+                    continue;
+                }
+                $message = "{$id}: не разрешено имя {$name} (" . basename($path) . ')';
+                if ($manifest->hasArchitectureContract()) {
+                    $errors[] = $message;
+                } else {
+                    $legacy[] = $message;
+                }
+                continue;
+            }
+            if ($target === $id) {
+                continue;
+            }
+            $graph[$id][$target] = true;
+            foreach (boundaryErrors($manifest, $modules[$target], $name) as $reason) {
+                $message = "{$id} → {$target}: {$reason} (" . basename($path) . ')';
+                if ($manifest->hasArchitectureContract()) {
+                    $errors[] = $message;
+                } else {
+                    $legacy[] = $message;
+                }
+            }
+        }
+    }
+}
+
+foreach ($graph as $id => $targets) {
+    ksort($targets);
+    echo $id . ': ' . implode(', ', array_keys($targets)) . PHP_EOL;
+    foreach (array_keys($targets) as $target) {
+        $visited = [];
+        if (reaches($graph, $target, $id, $visited)) {
+            $message = "Циклическая связь {$id} → {$target}";
+            if ($modules[$id]->hasArchitectureContract() || $modules[$target]->hasArchitectureContract()) {
+                $errors[] = $message;
+            } else {
+                $legacy[] = $message;
+            }
+        }
+    }
+}
+
+foreach (array_unique($legacy) as $message) {
+    echo '[Наследие] ' . $message . PHP_EOL;
+}
+foreach (array_unique($errors) as $message) {
+    fwrite(STDERR, '[Ошибка] ' . $message . PHP_EOL);
+}
+check($errors === [], 'Обнаружены нарушения строгих архитектурных контрактов.');
+
+$saints = $modules['saints'];
+$organizations = $modules['organizations'];
+check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationAccessService') === [], 'Публичный контракт ошибочно запрещён.');
+check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationRepository') !== [], 'Прямой доступ к чужому репозиторию ошибочно разрешён.');
+check(boundaryErrors($saints, $modules['ministries'], 'ChurchCMS\\Modules\\Ministries\\MinistryService') !== [], 'Необъявленная связь ошибочно разрешена.');
+check(moduleNames('<?php // ChurchCMS\\Modules\\Other\\Example') === [], 'Комментарий принят за зависимость.');
+check(moduleNames('<?php use ChurchCMS\\Modules\\Organizations\\OrganizationRepository;') === ['ChurchCMS\\Modules\\Organizations\\OrganizationRepository'], 'Не обнаружена запрещённая ссылка.');
+$visited = [];
+check(reaches(['aa' => ['bb' => true], 'bb' => ['cc' => true]], 'aa', 'cc', $visited), 'Не обнаружена косвенная связь.');
+
+$fixture = sys_get_temp_dir() . '/churchcms-module-graph-' . bin2hex(random_bytes(6));
+mkdir($fixture, 0700);
+try {
+    foreach (['aa', 'bb'] as $id) {
+        mkdir($fixture . '/' . $id, 0700);
+    }
+    $write = static function (string $id, array $dependencies) use ($fixture): void {
+        file_put_contents($fixture . '/' . $id . '/module.json', json_encode([
+            'id' => $id,
+            'version' => '1.0.0',
+            'architecture' => 1,
+            'disableable' => true,
+            'dependencies' => $dependencies,
+            'routes' => [],
+            'capabilities' => [],
+        ], JSON_THROW_ON_ERROR));
+    };
+    $write('aa', ['bb']);
+    $write('bb', ['aa']);
+    rejects(fn() => ModuleRegistry::boot($fixture), 'Циклический манифест ошибочно принят.');
+    $write('bb', ['missing']);
+    rejects(fn() => ModuleRegistry::boot($fixture), 'Неизвестная зависимость ошибочно принята.');
+    $write('bb', []);
+    $test = ModuleRegistry::boot($fixture);
+    check(array_keys($test->ordered()) === ['bb', 'aa'], 'Неверный порядок зависимостей.');
+    rejects(fn() => $test->active(['bb']), 'Разрешено отключение обязательной зависимости.');
+    check(array_keys($test->active(['aa'])) === ['bb'], 'Не отключён зависимый модуль.');
+} finally {
+    foreach (['aa', 'bb'] as $id) {
+        unlink($fixture . '/' . $id . '/module.json');
+        rmdir($fixture . '/' . $id);
+    }
+    rmdir($fixture);
+}
+
+$router = new Router();
+$router->registerControllerFactory(stdClass::class, static fn(): stdClass => new stdClass());
+check($router->createController(stdClass::class) !== $router->createController(stdClass::class), 'Контроллер ошибочно разделяется между вызовами.');
+$router->add('POST', '/admin/saints', [stdClass::class, 'example'], [], 'admin_saints_create');
+rejects(fn() => $router->validateModuleRoutes($saints, 0), 'Незащищённый административный маршрут принят.');
+echo "Проверка архитектурных контрактов завершена. Модулей: " . count($modules) . "; замечаний наследия: " . count(array_unique($legacy)) . PHP_EOL;

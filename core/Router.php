@@ -14,6 +14,8 @@ final class Router
     private array $routes = [];
     /** @var array<class-string,\Closure> */
     private array $controllerFactories = [];
+    /** @var array<string,string> */
+    private array $routePermissions = [];
     private array $globalMiddlewares = [];
     private array $preDispatchHandlers = [];
     private ?string $groupPrefix = null;
@@ -64,6 +66,9 @@ final class Router
             if ($declared[$name] !== null && !in_array($route['method'], ['GET', 'HEAD', 'OPTIONS'], true)
                 && !in_array(\ChurchCMS\App\Middlewares\CsrfMiddleware::class, $route['middlewares'], true)) {
                 throw new RuntimeException("Нет защиты CSRF маршрута {$name}.");
+            }
+            if ($declared[$name] !== null) {
+                $this->routePermissions[$name] = $declared[$name];
             }
             $actual[$name] = true;
         }
@@ -256,6 +261,10 @@ final class Router
                 if (!$instance->handle($request)) {
                     exit;
                 }
+            }
+
+            if (isset($this->routePermissions[$route['name']])) {
+                \ChurchCMS\App\Services\AdminAuthorization::requirePermission($request, $this->routePermissions[$route['name']]);
             }
 
             [$class, $action] = $route['controller'];

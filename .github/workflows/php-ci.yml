@@ -92,6 +92,36 @@ jobs:
       - name: Проверить загрузку ядра
         run: php -r "require 'core.php'; echo 'ChurchCMS bootstrap OK', PHP_EOL;"
 
+      - name: Проверить архитектурные контракты модулей
+        run: php tools/module-architecture-audit.php
+
+      - name: Проверить отключение двух эталонных модулей
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e config/local.php
+          trap 'rm -f config/local.php' EXIT
+          printf '<?php return ["modules" => ["disabled" => ["saints", "ministries"]]];\n' > config/local.php
+          php -r '
+          require "core.php";
+          foreach (["saints", "ministries"] as $id) {
+              if (\ChurchCMS\Core\ModuleRuntimeLoader::provider($id) !== null) {
+                  throw new RuntimeException("Отключённый модуль зарегистрирован: " . $id);
+              }
+              foreach (\ChurchCMS\Core\Router::getInstance()->routes() as $route) {
+                  if (preg_match("~^/(?:admin/|api/v1/)?" . $id . "(?:/|$)~", $route["path"])) {
+                      throw new RuntimeException("Остался прямой маршрут отключённого модуля.");
+                  }
+              }
+              foreach (\ChurchCMS\App\Services\AdminNavigationRegistry::entries() as $entry) {
+                  if ($entry["id"] === $id) {
+                      throw new RuntimeException("Осталось меню отключённого модуля.");
+                  }
+              }
+          }
+          echo "Отключённые модули не регистрируют маршруты и навигацию.", PHP_EOL;
+          '
+
       - name: Проверить миграции
         run: php bin/migrate.php validate
 

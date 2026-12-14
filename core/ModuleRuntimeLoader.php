@@ -63,6 +63,13 @@ final class ModuleRuntimeLoader
             $provider->boot();
             if ($manifest->hasArchitectureContract()) {
                 $router->validateModuleRoutes($manifest, $before);
+                $declared = $manifest->capabilities();
+                $actual = array_keys($provider->capabilities());
+                sort($declared);
+                sort($actual);
+                if ($declared !== $actual) {
+                    throw new RuntimeException('Объявленные возможности не совпадают с предоставляемыми: ' . $manifest->id());
+                }
             }
             self::$providers[$manifest->id()] = $provider;
         }
