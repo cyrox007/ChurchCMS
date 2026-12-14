@@ -243,6 +243,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             }
 
             $backend->assertAvailable();
+            DatabaseManager::assertInstallationBackend($backend, $root);
             if (is_file($localConfigPath)) {
                 $previous = require $localConfigPath;
                 $backend->assertBoundTo($previous['installation']['database_backend'] ?? $previous['database']['driver'] ?? null);
@@ -311,6 +312,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                         $siteName,
                         $profile,
                     );
+                DatabaseManager::bindInstallationBackend($backend, $root);
             } catch (Throwable $migrationError) {
                 @unlink($localConfigPath);
                 throw new RuntimeException(
@@ -323,7 +325,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $step = 3;
         } catch (Throwable $e) {
             error_log('ChurchCMS: проверка или подготовка БД не выполнена.');
-            $errors[] = $e->getMessage();
+            $errors[] = $e instanceof PDOException ? 'Не удалось подготовить базу. Проверьте настройки.' : $e->getMessage();
             $step = 2;
         }
     }

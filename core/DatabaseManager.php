@@ -24,6 +24,7 @@ final class DatabaseManager implements StorageRuntime
     {
         $backend = DatabaseBackend::select(Config::get('database.driver', 'pgsql'));
         $backend->assertBoundTo(Config::get('installation.database_backend'));
+        self::assertInstallationBackend($backend, defined('CHURCHCMS_ROOT') ? CHURCHCMS_ROOT : dirname(__DIR__));
         return $backend;
     }
 
@@ -39,9 +40,84 @@ final class DatabaseManager implements StorageRuntime
         }
 
         $settings = Config::get('database', []);
-        $this->pdo = self::openSql($backend, $settings);
+        $pdo = self::openSql($backend, $settings);
+        $root = defined('CHURCHCMS_ROOT') ? CHURCHCMS_ROOT : dirname(__DIR__);
+        // Старую установку привязываем только после обнаружения её журнала миграций.
+        if (Config::get('installation.completed', false) === true
+            && !is_file($root . '/storage/.database-backend')) {
+            try {
+                $knownInstallation = $pdo->query('SELECT 1 FROM churchcms_migrations LIMIT 1')->fetchColumn() !== false;
+            } catch (PDOException) {
+                $knownInstallation = false;
+            }
+            if ($knownInstallation) {
+                self::bindInstallationBackend($backend, $root);
+            }
+        }
+        $this->pdo = $pdo;
         $this->connectedBackend = $backend;
         return $this->pdo;
+    }
+
+    /** Независимая от config привязка. Файл не содержит реквизитов подключения. */
+    public static function assertInstallationBackend(DatabaseBackend $backend, string $root): void
+    {
+        $path = $root . '/storage/.database-backend';
+        if (is_link(dirname($path)) || is_link($path)) {
+            throw new RuntimeException('Небезопасный путь привязки основной базы.');
+        }
+        if (!file_exists($path)) {
+            return;
+        }
+        if (!is_file($path)) {
+            throw new RuntimeException('Повреждена привязка основной базы.');
+        }
+        $file = fopen($path, 'rb');
+        if ($file === false) {
+            throw new RuntimeException('Не удалось прочитать привязку основной базы.');
+        }
+        try {
+            if (!flock($file, LOCK_SH)) {
+                throw new RuntimeException('Не удалось прочитать привязку основной базы.');
+            }
+            $value = stream_get_contents($file, 128);
+            $backend->assertBoundTo(is_string($value) ? trim($value) : '');
+        } finally {
+            fclose($file);
+        }
+    }
+
+    /** После успешной подготовки структуры фиксирует тип основной базы. */
+    public static function bindInstallationBackend(DatabaseBackend $backend, string $root): void
+    {
+        self::assertInstallationBackend($backend, $root);
+        $path = $root . '/storage/.database-backend';
+        if (is_file($path)) {
+            return;
+        }
+        if (!is_dir(dirname($path)) || !is_writable(dirname($path))) {
+            throw new RuntimeException('Служебный каталог недоступен для фиксации основной базы.');
+        }
+        $mask = umask(0077);
+        try {
+            $file = @fopen($path, 'xb');
+        } finally {
+            umask($mask);
+        }
+        if ($file === false) {
+            if (is_file($path)) {
+                self::assertInstallationBackend($backend, $root);
+                return;
+            }
+            throw new RuntimeException('Не удалось зафиксировать основную базу.');
+        }
+        try {
+            if (!flock($file, LOCK_EX) || fwrite($file, $backend->value . PHP_EOL) !== strlen($backend->value . PHP_EOL) || !fflush($file)) {
+                throw new RuntimeException('Не удалось записать привязку основной базы.');
+            }
+        } finally {
+            fclose($file);
+        }
     }
 
     /** Проверяет существующую БД до записи конфигурации, миграций и данных. */
