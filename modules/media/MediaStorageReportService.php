@@ -76,7 +76,7 @@ final class MediaStorageReportService
 
         $uniqueBlobBytes = array_sum($references);
         $dedupSavedBytes = max(0, $logicalBytes + $derivativeBytes - $uniqueBlobBytes);
-        $local = $this->scanLocal($references);
+        $local = self::scanLocal($this->storageRoot, $references);
 
         $missing = 0;
         $missingButArchived = 0;
@@ -202,9 +202,9 @@ final class MediaStorageReportService
      * @param array<string,int> $references
      * @return array{bytes:int,orphan_bytes:int,orphan_count:int}
      */
-    private function scanLocal(array $references): array
+    public static function scanLocal(string $storageRoot, array $references): array
     {
-        if (!is_dir($this->storageRoot)) {
+        if (!is_dir($storageRoot)) {
             return ['bytes' => 0, 'orphan_bytes' => 0, 'orphan_count' => 0];
         }
 
@@ -213,7 +213,7 @@ final class MediaStorageReportService
         $orphanCount = 0;
         $iterator = new RecursiveIteratorIterator(
             new RecursiveDirectoryIterator(
-                $this->storageRoot,
+                $storageRoot,
                 FilesystemIterator::SKIP_DOTS,
             ),
         );
