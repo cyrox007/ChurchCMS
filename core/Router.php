@@ -59,6 +59,9 @@ final class Router
             if (!array_key_exists($name, $declared)) {
                 throw new RuntimeException("Маршрут {$name} не объявлен модулем " . $manifest->id());
             }
+            if (str_starts_with($route['path'], '/admin/') && $declared[$name] === null) {
+                throw new RuntimeException("Не объявлено право административного маршрута {$name}.");
+            }
             if ($declared[$name] !== null
                 && !in_array(\ChurchCMS\App\Middlewares\RequireAdminMiddleware::class, $route['middlewares'], true)) {
                 throw new RuntimeException("Нет защиты административного маршрута {$name}.");

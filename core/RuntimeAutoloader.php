@@ -55,7 +55,8 @@ final class RuntimeAutoloader
                     throw new RuntimeException('Каталог автозагрузки не найден.');
                 }
                 $prefixPath = rtrim($directoryRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
-                if (!str_starts_with($resolved, $prefixPath)) {
+                $applicationPrefix = rtrim($resolvedRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+                if (!str_starts_with($prefixPath, $applicationPrefix) || !str_starts_with($resolved, $prefixPath)) {
                     throw new RuntimeException('Путь автозагрузки выходит за границы разрешённого каталога.');
                 }
 
