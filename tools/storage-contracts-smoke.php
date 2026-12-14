@@ -83,4 +83,16 @@ try {
     rmdir($fixture . '/storage');
     rmdir($fixture);
 }
-echo "Каталог СУБД, отказ неподдерживаемых вариантов, параметры и фиксация основной базы проверены.\n";
+require_once $root . '/core/Clock.php';
+require_once $root . '/core/ConcurrentModification.php';
+
+$clock = new \ChurchCMS\Core\Clock(static fn(): DateTimeImmutable => new DateTimeImmutable('2026-12-14T16:00:00+03:00'));
+verify($clock->sqlTimestamp() === '2026-12-14 13:00:00', 'Нарушена нормализация времени UTC.');
+verify($clock->now()->getTimezone()->getName() === 'UTC', 'Неверный часовой пояс.');
+foreach ([1, '1', 2, '2'] as $value) {
+    verify(\ChurchCMS\Core\ConcurrentModification::submitted($value, (int) $value) === (int) $value, 'Не принята актуальная версия.');
+}
+foreach ([null, [], true, false, 0, -1, 'abc', '2', 1.0, '1.2', '99999999999999999999999'] as $value) {
+    denied(fn() => \ChurchCMS\Core\ConcurrentModification::submitted($value, 1), 'Принята некорректная или устаревшая версия.');
+}
+echo "Каталог СУБД, параметры, привязка, часы UTC и версии записей проверены.\n";

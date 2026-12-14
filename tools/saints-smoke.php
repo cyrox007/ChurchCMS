@@ -113,6 +113,65 @@ if (
     exit(1);
 }
 
+
+// Два независимых соединения прочитали одну и ту же версию.
+$otherConnection = (new DatabaseManager())->connection();
+$otherRepository = new SaintRepository($otherConnection);
+$stale = $otherRepository->find($publicId, $siteKey);
+if ($stale === null || $stale->editVersion !== $updated->editVersion || $updated->editVersion <= $record->editVersion) {
+    throw new RuntimeException('Версия записи не увеличилась.');
+}
+$repository->setStatus($publicId, 'published', $siteKey, $updated->editVersion);
+$winner = $repository->find($publicId, $siteKey);
+if ($winner === null || $winner->editVersion !== $stale->editVersion + 1) {
+    throw new RuntimeException('Версия успешного изменения не увеличилась.');
+}
+try {
+    $otherRepository->setStatus($publicId, 'draft', $siteKey, $stale->editVersion);
+    throw new RuntimeException('Устаревшая версия разрешила смену статуса.');
+} catch (\ChurchCMS\Core\ConcurrentModification) {
+}
+try {
+    $service->update(
+        publicId: $publicId,
+        ownerOrganizationPublicId: $root->publicId,
+        displayName: 'Преподобный Тестовый',
+        saintRank: 'преподобный',
+        secularName: null,
+        commemorationText: '2 января и 3 февраля',
+        summary: 'Обновлённое краткое житие.',
+        biographyInput: 'Безопасный обычный текст.',
+        sortOrder: 5,
+        siteKey: $siteKey,
+        expectedVersion: $stale->editVersion,
+    );
+    throw new RuntimeException('Устаревшая версия разрешила изменение карточки.');
+} catch (\ChurchCMS\Core\ConcurrentModification) {
+}
+$after = $otherRepository->find($publicId, $siteKey);
+if ($after === null || $after != $winner) {
+    throw new RuntimeException('Конфликт повредил успешно сохранённую запись.');
+}
+
+try {
+    $otherRepository->setStatus($publicId, 'draft', 'foreign-233', $winner->editVersion);
+    throw new RuntimeException('Разрешена запись вне области сайта.');
+} catch (\ChurchCMS\Core\ConcurrentModification) {
+}
+
+$migration = require dirname(__DIR__) . '/modules/saints/migrations/20261214_160000_add_saints_edit_version.php';
+try {
+    $migration->down($otherConnection, (string) $otherConnection->getAttribute(PDO::ATTR_DRIVER_NAME));
+    throw new LogicException('Разрешён разрушающий откат использованных версий.');
+} catch (RuntimeException $error) {
+    if (!str_contains($error->getMessage(), 'Откат уничтожит версии')) {
+        throw $error;
+    }
+}
+if ($otherRepository->find($publicId, $siteKey) != $winner) {
+    throw new RuntimeException('Отказ отката изменил запись.');
+}
+
 $foreignRoot = $organizations->ensureSiteRoot(
     'Чужой приход святых',
     'parish',
@@ -170,6 +229,49 @@ $service->unpublish($publicId, $siteKey);
 if ($catalog->detail($publicId, $siteKey) !== null || $catalog->index($siteKey) !== []) {
     fwrite(STDERR, "Снятая карточка святого осталась публичной.\n");
     exit(1);
+}
+
+
+$fixedClock = new \ChurchCMS\Core\Clock(static fn(): DateTimeImmutable => new DateTimeImmutable('2026-12-14T16:00:00+03:00'));
+$fixedService = new SaintService($repository, \ChurchCMS\Modules\Organizations\OrganizationAccessService::fromDatabase(), $fixedClock);
+$rolledBackId = null;
+try {
+    DatabaseManager::getInstance()->atomic(function () use ($fixedService, $root, $siteKey, $repository, &$rolledBackId): void {
+        $rolledBackId = $fixedService->createDraft(
+            ownerOrganizationPublicId: $root->publicId,
+            displayName: 'Транзакционная проверка 233',
+            saintRank: 'святитель',
+            secularName: 'Иоанн',
+            commemorationText: '1 января',
+            summary: 'Краткое житие.',
+            biographyInput: '<p>Полное житие.</p><script>alert(1)</script>',
+            sortOrder: 10,
+            siteKey: $siteKey,
+        );
+        if ($repository->find($rolledBackId, $siteKey)?->createdAt !== '2026-12-14 13:00:00') {
+            throw new LogicException('Время создания не соответствует внедрённым часам UTC.');
+        }
+        throw new RuntimeException('rollback-fixture-233');
+    });
+    throw new LogicException('Транзакция не вернула ошибку сценария.');
+} catch (RuntimeException $error) {
+    if ($error->getMessage() !== 'rollback-fixture-233') {
+        throw $error;
+    }
+}
+if ($rolledBackId === null || $repository->find($rolledBackId, $siteKey) !== null) {
+    throw new RuntimeException('При откате сохранилась часть составной операции.');
+}
+try {
+    DatabaseManager::getInstance()->atomic(static fn() => DatabaseManager::getInstance()->atomic(static fn() => null));
+    throw new LogicException('Вложенная операция разрешена.');
+} catch (RuntimeException $error) {
+    if (!str_contains($error->getMessage(), 'Вложенная атомарная операция')) {
+        throw $error;
+    }
+}
+if (DatabaseManager::getInstance()->connection()->inTransaction()) {
+    throw new RuntimeException('После ошибки осталась открытая транзакция.');
 }
 
 echo "Saints smoke OK\n";

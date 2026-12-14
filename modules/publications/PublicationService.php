@@ -218,10 +218,7 @@ final class PublicationService
             (new PublicationRevisionService($this->pdo))
                 ->capture($currentPublication);
 
-            $publicationId = $this->publicationDatabaseId(
-                $publicId,
-                $data['site_key'],
-            );
+            $publicationId = $currentPublication->id;
 
             $ownerAssignment = $ownerOrganizationPublicId !== null
                 ? 'owner_organization_public_id = :owner_organization_public_id,'

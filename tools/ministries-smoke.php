@@ -115,6 +115,66 @@ if (
     exit(1);
 }
 
+
+// Два независимых соединения прочитали одну и ту же версию.
+$otherConnection = (new DatabaseManager())->connection();
+$otherRepository = new MinistryRepository($otherConnection);
+$stale = $otherRepository->find($publicId, $siteKey);
+if ($stale === null || $stale->editVersion !== $updated->editVersion || $updated->editVersion <= $record->editVersion) {
+    throw new RuntimeException('Версия записи не увеличилась.');
+}
+$repository->setStatus($publicId, 'published', $siteKey, $updated->editVersion);
+$winner = $repository->find($publicId, $siteKey);
+if ($winner === null || $winner->editVersion !== $stale->editVersion + 1) {
+    throw new RuntimeException('Версия успешного изменения не увеличилась.');
+}
+try {
+    $otherRepository->setStatus($publicId, 'draft', $siteKey, $stale->editVersion);
+    throw new RuntimeException('Устаревшая версия разрешила смену статуса.');
+} catch (\ChurchCMS\Core\ConcurrentModification) {
+}
+try {
+    $service->update(
+        publicId: $publicId,
+        ownerOrganizationPublicId: $root->publicId,
+        title: 'Приходское молодёжное служение',
+        shortTitle: null,
+        leaderName: 'Пётр Петров',
+        contactEmail: null,
+        contactPhone: null,
+        summary: 'Обновлённое описание.',
+        descriptionInput: 'Безопасный обычный текст.',
+        sortOrder: 5,
+        siteKey: $siteKey,
+        expectedVersion: $stale->editVersion,
+    );
+    throw new RuntimeException('Устаревшая версия разрешила изменение карточки.');
+} catch (\ChurchCMS\Core\ConcurrentModification) {
+}
+$after = $otherRepository->find($publicId, $siteKey);
+if ($after === null || $after != $winner) {
+    throw new RuntimeException('Конфликт повредил успешно сохранённую запись.');
+}
+
+try {
+    $otherRepository->setStatus($publicId, 'draft', 'foreign-233', $winner->editVersion);
+    throw new RuntimeException('Разрешена запись вне области сайта.');
+} catch (\ChurchCMS\Core\ConcurrentModification) {
+}
+
+$migration = require dirname(__DIR__) . '/modules/ministries/migrations/20261214_160000_add_ministries_edit_version.php';
+try {
+    $migration->down($otherConnection, (string) $otherConnection->getAttribute(PDO::ATTR_DRIVER_NAME));
+    throw new LogicException('Разрешён разрушающий откат использованных версий.');
+} catch (RuntimeException $error) {
+    if (!str_contains($error->getMessage(), 'Откат уничтожит версии')) {
+        throw $error;
+    }
+}
+if ($otherRepository->find($publicId, $siteKey) != $winner) {
+    throw new RuntimeException('Отказ отката изменил запись.');
+}
+
 $foreignRoot = $organizations->ensureSiteRoot(
     'Чужой приход служений',
     'parish',
