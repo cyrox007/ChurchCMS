@@ -9,6 +9,7 @@ use ChurchCMS\Core\Router;
 $root = dirname(__DIR__);
 require_once $root . '/core/ModuleManifest.php';
 require_once $root . '/core/ModuleRegistry.php';
+require_once $root . '/core/RouteTemplate.php';
 require_once $root . '/core/Router.php';
 
 function check(bool $ok, string $message): void
