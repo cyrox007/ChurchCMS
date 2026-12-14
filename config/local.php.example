@@ -10,6 +10,8 @@ return [
     ],
     'database' => [
         'password' => 'change-me',
+        // Тип основной БД фиксируется установщиком; не переключать здесь.
+        // Для PostgreSQL с настроенным доверенным сертификатом: 'tls' => 'verify-full',
     ],
     'media' => [
         'archive' => [

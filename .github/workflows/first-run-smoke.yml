@@ -31,7 +31,7 @@ jobs:
         with:
           php-version: '8.6'
           coverage: none
-          extensions: pdo, pdo_sqlite, dom, fileinfo, openssl
+          extensions: pdo, pdo_sqlite, dom, fileinfo, openssl, mbstring
 
       - name: Проверить синтаксис точки входа
         run: php -l index.php
@@ -77,6 +77,27 @@ jobs:
             head -n 40 /tmp/churchcms-installer.html
             exit 1
           fi
+
+          curl --fail --silent --show-error --cookie-jar /tmp/churchcms-first-run.cookies \
+            'http://127.0.0.1:18080/install.php?step=2' -o /tmp/churchcms-db-choice.html
+          for driver in pgsql mysql mariadb mongodb redis; do
+            grep -q "value=\"$driver\"" /tmp/churchcms-db-choice.html
+          done
+          csrf="$(sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p' /tmp/churchcms-db-choice.html | head -1)"
+          test -n "$csrf"
+          for driver in mariadb mongodb redis; do
+            curl --fail --silent --show-error --cookie /tmp/churchcms-first-run.cookies \
+              --data-urlencode "csrf_token=$csrf" --data-urlencode 'step=2' \
+              --data-urlencode 'site_name=Тест' --data-urlencode 'profile=parish' \
+              --data-urlencode 'site_url=http://127.0.0.1:18080' \
+              --data-urlencode "db_driver=$driver" --data-urlencode 'db_user=fixture' \
+              --data-urlencode 'db_password=synthetic-secret-238' \
+              'http://127.0.0.1:18080/install.php?step=2' -o /tmp/churchcms-db-denied.html
+            grep -q 'ещё не реализован' /tmp/churchcms-db-denied.html
+            ! grep -q 'synthetic-secret-238' /tmp/churchcms-db-denied.html
+            test ! -e config/local.php
+            test ! -e storage/.database-backend
+          done
 
   apache-http:
     runs-on: ubuntu-24.04

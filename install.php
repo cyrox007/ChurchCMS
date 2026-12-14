@@ -181,6 +181,7 @@ function requirements(string $root): array
     return [
         'PHP 8.6 или новее' => \ChurchCMS\Core\PlatformRequirements::supported(),
         'DOM' => extension_loaded('dom'),
+        'Mbstring' => extension_loaded('mbstring'),
         'Fileinfo' => extension_loaded('fileinfo'),
         'OpenSSL для безопасного хранения токенов интеграций' => extension_loaded('openssl'),
         'Безопасный генератор случайных данных' => function_exists('random_bytes'),
