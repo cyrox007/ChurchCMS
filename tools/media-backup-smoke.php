@@ -129,6 +129,13 @@ check($manifest['media']['archived_count'] === 1, 'Архивный оригин
 check($manifest['media']['orphan_count'] >= 1, 'Не учтён осиротевший файл.');
 check(!is_file($storage->pathForHash($document->sha256)), 'Резервирование изменило рабочий кэш.');
 
+$foreignManifest = $manifest;
+$foreignManifest['database']['driver'] = $db->backend()->value === 'mysql' ? 'mariadb' : 'mysql';
+file_put_contents($manifestPath, json_encode($foreignManifest, JSON_THROW_ON_ERROR));
+rejects(fn() => (new DatabaseRestoreManager($db, $root, $backupRoot))->restore($id), 'Разрешено восстановление из другого типа СУБД.');
+rejects(fn() => (new FileRestoreManager($db, $root, $backupRoot))->restore($id), 'Разрешена замена конфигурации другим типом СУБД.');
+file_put_contents($manifestPath, $manifestJson);
+
 $blobPath = $backupRoot . '/' . $id . '/media/' . MediaBlobStorage::relativePathForHash($photo->sha256);
 $blob = file_get_contents($blobPath);
 file_put_contents($blobPath, str_repeat('x', strlen($blob)));

@@ -263,6 +263,12 @@ final class DatabaseManager implements StorageRuntime
                     throw new RuntimeException('Не подтверждено защищённое соединение с сервером.');
                 }
             }
+            if ($backend === DatabaseBackend::PostgreSQL) {
+                $pdo->exec("SET client_encoding TO 'UTF8'");
+                $pdo->exec("SET TIME ZONE 'UTC'");
+            } else {
+                $pdo->exec("SET time_zone = '+00:00'");
+            }
             return $pdo;
         } catch (PDOException) {
             // DSN, пароль и сообщения сервера не передаются в HTML или журналы.
@@ -278,6 +284,9 @@ final class DatabaseManager implements StorageRuntime
         );
 
         if ($backend === DatabaseBackend::PostgreSQL) {
+            if (strtoupper((string) $pdo->query('SHOW server_encoding')->fetchColumn()) !== 'UTF8') {
+                throw new RuntimeException('Для новой установки PostgreSQL требуется кодировка UTF8.');
+            }
             $row = $pdo->query("SELECT pg_is_in_recovery() AS recovery, current_setting('transaction_read_only') AS readonly")->fetch();
             if (!is_array($row) || self::truth($row['recovery']) || self::truth($row['readonly'])) {
                 throw new RuntimeException('Требуется доступная для записи основная PostgreSQL.');

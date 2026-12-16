@@ -337,6 +337,7 @@ final class BackupManager implements StorageBackup
         }
 
         if ($driver === 'mysql') {
+            $this->assertTransactionalTables($pdo);
             $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         }
         $pdo->beginTransaction();
@@ -386,6 +387,17 @@ final class BackupManager implements StorageBackup
                 $pdo->rollBack();
             }
             throw $e;
+        }
+    }
+
+    /** Снимок и откат данных MySQL/MariaDB требуют транзакционных таблиц. */
+    public function assertTransactionalTables(PDO $pdo): void
+    {
+        $unsafe = $pdo->query("SELECT table_name FROM information_schema.tables
+            WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'
+              AND (engine IS NULL OR UPPER(engine) <> 'INNODB') LIMIT 1")->fetchColumn();
+        if ($unsafe !== false) {
+            throw new RuntimeException('Резервирование и восстановление требуют транзакционных таблиц InnoDB.');
         }
     }
 
