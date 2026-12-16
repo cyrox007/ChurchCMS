@@ -76,9 +76,9 @@ curl --fail --silent --show-error \
     --data-urlencode 'site_name=ChurchCMS RC' \
     --data-urlencode 'profile=parish' \
     --data-urlencode 'site_url=http://127.0.0.1:18080' \
-    --data-urlencode 'db_driver=pgsql' \
+    --data-urlencode "db_driver=${CHURCHCMS_RC_DB_DRIVER:-pgsql}" \
     --data-urlencode 'db_host=127.0.0.1' \
-    --data-urlencode 'db_port=5432' \
+    --data-urlencode "db_port=${CHURCHCMS_RC_DB_PORT:-5432}" \
     --data-urlencode 'db_name=churchcms' \
     --data-urlencode 'db_user=churchcms' \
     --data-urlencode "db_password=${CHURCHCMS_RC_DB_PASSWORD:-churchcms}" \
@@ -107,12 +107,22 @@ curl --fail --silent --show-error \
 grep -q 'ChurchCMS установлена' "$finished"
 php -r '$c=require "config/local.php"; exit(($c["installation"]["completed"] ?? false) === true ? 0 : 1);'
 
-psql postgresql://churchcms:${CHURCHCMS_RC_DB_PASSWORD:-churchcms}@127.0.0.1:5432/churchcms \
-    -Atqc "SELECT COUNT(*) FROM admin_users WHERE username='rc-admin' AND status='active'" \
-    | grep -qx 1
-psql postgresql://churchcms:${CHURCHCMS_RC_DB_PASSWORD:-churchcms}@127.0.0.1:5432/churchcms \
-    -Atqc "SELECT COUNT(*) FROM admin_user_roles aur JOIN admin_users u ON u.id=aur.user_id JOIN roles r ON r.id=aur.role_id WHERE u.username='rc-admin' AND r.role_key='superadmin'" \
-    | grep -qx 1
+php -r '
+require "core.php";
+$manager = \ChurchCMS\Core\DatabaseManager::getInstance();
+$expected = getenv("CHURCHCMS_RC_DB_DRIVER") ?: "pgsql";
+if ($manager->backend()->value !== $expected) {
+    throw new RuntimeException("Установщик сохранил неверный тип базы.");
+}
+$pdo = $manager->connection();
+$user = $pdo->prepare("SELECT COUNT(*) FROM admin_users WHERE username=:username AND status=:status");
+$user->execute(["username"=>"rc-admin","status"=>"active"]);
+$roles = $pdo->prepare("SELECT COUNT(*) FROM admin_user_roles aur JOIN admin_users u ON u.id=aur.user_id JOIN roles r ON r.id=aur.role_id WHERE u.username=:username AND r.role_key=:role");
+$roles->execute(["username"=>"rc-admin","role"=>"superadmin"]);
+if ((int) $user->fetchColumn() !== 1 || (int) $roles->fetchColumn() !== 1) {
+    throw new RuntimeException("Не создан первый администратор или не назначена роль.");
+}
+'
 
 # Новый worker обязан прочитать уже завершённую установку с диска и закрыть installer.
 # Перезапуск исключает ложный результат от OPcache одного и того же тестового процесса.

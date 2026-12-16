@@ -129,3 +129,73 @@ foreach ([null, [], true, false, 0, -1, 'abc', '2', 1.0, '1.2', '999999999999999
     denied(fn() => \ChurchCMS\Core\ConcurrentModification::submitted($value, 1), 'Принята некорректная или устаревшая версия.');
 }
 echo "Каталог СУБД, параметры, привязка, часы UTC и версии записей проверены.\n";
+
+
+if (in_array('--sql', $argv, true)) {
+    require $root . '/core.php';
+    $manager = DatabaseManager::getInstance();
+    $backend = $manager->backend();
+    verify($backend->value === getenv('CHURCHCMS_TEST_SQL'), 'Подключён не тот сервер, который указан в матрице.');
+    $pdo = $manager->connection();
+    $backend->assertServerIdentity((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME), (string) $pdo->getAttribute(PDO::ATTR_SERVER_VERSION));
+    $settings = \ChurchCMS\Core\Config::get('database');
+    $manager->preflight($settings);
+    if ($backend !== DatabaseBackend::PostgreSQL) {
+        $other = $backend === DatabaseBackend::MariaDB ? DatabaseBackend::MySQL : DatabaseBackend::MariaDB;
+        denied(fn() => $manager->preflight(array_replace($settings, ['driver' => $other->value])), 'Сервер другого производителя принят.');
+    }
+
+    $jsonType = $backend === DatabaseBackend::PostgreSQL ? 'JSONB' : 'JSON';
+    $engine = $backend === DatabaseBackend::PostgreSQL ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
+    $pdo->exec("CREATE TEMPORARY TABLE churchcms_sql_smoke (
+        id INTEGER PRIMARY KEY,
+        label VARCHAR(64) NOT NULL UNIQUE,
+        amount DECIMAL(18,2) NOT NULL CHECK (amount >= 0),
+        metadata {$jsonType} NOT NULL,
+        optional_text VARCHAR(64) NULL,
+        moment TIMESTAMP NOT NULL
+    ){$engine}");
+    try {
+        $insert = $pdo->prepare('INSERT INTO churchcms_sql_smoke (id, label, amount, metadata, optional_text, moment)
+            VALUES (:id, :label, :amount, :metadata, NULL, :moment)');
+        $values = ['id' => 1, 'label' => 'Бета', 'amount' => '1234567890123456.78',
+            'metadata' => '{"language":"ru"}', 'moment' => '2026-12-14 13:00:00'];
+        $insert->execute($values);
+        $insert->execute(array_replace($values, ['id' => 2, 'label' => 'Альфа']));
+        $jsonRead = match ($backend) {
+            DatabaseBackend::PostgreSQL => "metadata->>'language'",
+            DatabaseBackend::MySQL, DatabaseBackend::MariaDB => "JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.language'))",
+        };
+        $read = $pdo->prepare("SELECT label, amount, optional_text, moment, {$jsonRead} AS language
+            FROM churchcms_sql_smoke ORDER BY label LIMIT :limit OFFSET :offset");
+        $read->bindValue(':limit', 1, PDO::PARAM_INT);
+        $read->bindValue(':offset', 0, PDO::PARAM_INT);
+        $read->execute();
+        $row = $read->fetch();
+        $read->closeCursor();
+        verify(is_array($row) && $row['label'] === 'Альфа' && (string) $row['amount'] === $values['amount']
+            && $row['optional_text'] === null && $row['language'] === 'ru'
+            && str_starts_with((string) $row['moment'], $values['moment']), 'Нарушена семантика сортировки, decimal, JSON, NULL или времени.');
+        foreach ([['id' => 3], ['id' => 3, 'label' => 'Гамма', 'amount' => '-0.01'],
+            ['id' => 3, 'label' => 'Гамма', 'metadata' => '{broken']] as $bad) {
+            try {
+                $insert->execute(array_replace($values, $bad));
+                throw new LogicException('Сервер не обеспечил ограничение уникальности, CHECK или JSON.');
+            } catch (PDOException) {
+            }
+        }
+        try {
+            $manager->atomic(function () use ($insert, $values): void {
+                $insert->execute(array_replace($values, ['id' => 3, 'label' => 'Гамма']));
+                throw new RuntimeException('sql-smoke-rollback');
+            });
+            throw new LogicException('Исключение атомарного сценария потеряно.');
+        } catch (RuntimeException $error) {
+            verify($error->getMessage() === 'sql-smoke-rollback', 'Неожиданный сбой транзакции.');
+        }
+        verify((int) $pdo->query('SELECT COUNT(*) FROM churchcms_sql_smoke')->fetchColumn() === 2, 'Откат не сохранил целостность данных.');
+    } finally {
+        $pdo->exec('DROP TABLE churchcms_sql_smoke');
+    }
+    echo 'Нативная проверка сервера: ' . $backend->label() . PHP_EOL;
+}

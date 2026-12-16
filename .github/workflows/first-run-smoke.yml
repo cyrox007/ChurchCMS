@@ -8,6 +8,9 @@ on:
     paths:
       - 'index.php'
       - 'install.php'
+      - 'core/DatabaseBackend.php'
+      - 'core/DatabaseManager.php'
+      - 'tools/storage-contracts-smoke.php'
       - '.htaccess'
       - 'deploy/apache/**'
       - 'tools/apache-http-smoke.sh'
@@ -131,3 +134,60 @@ jobs:
           php -l tools/media-public-blob-smoke.php
       - name: Проверить защиту и реальное приложение через Apache
         run: bash tools/apache-http-smoke.sh --application
+
+  sql-installation:
+    name: Установка и нативные операции ${{ matrix.driver }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - driver: pgsql
+            image: postgres:16
+            port: 5432
+            health: pg_isready -U churchcms
+          - driver: mysql
+            image: mysql:8.4
+            port: 3306
+            health: mysqladmin ping -h 127.0.0.1
+          - driver: mariadb
+            image: mariadb:10.11
+            port: 3306
+            health: healthcheck.sh --connect --innodb_initialized
+    env:
+      CHURCHCMS_TEST_SQL: ${{ matrix.driver }}
+      CHURCHCMS_RC_DB_DRIVER: ${{ matrix.driver }}
+      CHURCHCMS_RC_DB_PORT: ${{ matrix.port }}
+    services:
+      database:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_DB: churchcms
+          POSTGRES_USER: churchcms
+          POSTGRES_PASSWORD: churchcms
+          MYSQL_DATABASE: churchcms
+          MYSQL_USER: churchcms
+          MYSQL_PASSWORD: churchcms
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - "${{ matrix.port }}:${{ matrix.port }}"
+        options: >-
+          --health-cmd="${{ matrix.health }}"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+      - name: Подготовить PHP 8.6
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.6'
+          extensions: pdo, pdo_pgsql, pdo_mysql, dom, mbstring, fileinfo, openssl
+          coverage: none
+      - name: Выполнить настоящий веб-мастер
+        run: bash tools/release-candidate-installer.sh
+      - name: Проверить идентичность сервера и нативные операции
+        run: php tools/storage-contracts-smoke.php --sql
+      - name: Проверить повтор миграций
+        run: php bin/migrate.php
