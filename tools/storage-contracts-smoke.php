@@ -39,7 +39,7 @@ verify(DatabaseBackend::MySQL->available() === extension_loaded('pdo_mysql'), '�
 
 $manager = new DatabaseManager();
 verify($manager instanceof StorageRuntime, 'Нет контракта хранилища.');
-foreach ([DatabaseBackend::MariaDB, DatabaseBackend::MongoDB, DatabaseBackend::Redis] as $backend) {
+foreach ([DatabaseBackend::MongoDB, DatabaseBackend::Redis] as $backend) {
     verify(!$backend->implemented() && !$backend->available(), 'Не реализованный адаптер отмечен доступным.');
     denied(fn() => $manager->prepareInstallation(['driver' => $backend->value]), 'Недоступный адаптер разрешил установку.');
 }
@@ -65,7 +65,40 @@ foreach ([
 ] as $bad) {
     denied(fn() => DatabaseBackend::PostgreSQL->validateSettings(array_replace($settings, $bad)), 'Небезопасные параметры приняты.');
 }
-denied(fn() => DatabaseBackend::MySQL->validateSettings($settings), 'Нереализованный проверяемый TLS принят.');
+verify(DatabaseBackend::MariaDB->implemented() && DatabaseBackend::MariaDB->available() === extension_loaded('pdo_mysql'), 'Неверная доступность MariaDB.');
+verify(DatabaseBackend::MariaDB->sqlDriver() === 'mysql' && DatabaseBackend::MariaDB->value !== DatabaseBackend::MySQL->value, 'Семейство PDO подменяет идентификатор сервера.');
+foreach ([
+    [DatabaseBackend::PostgreSQL, 'pgsql', '16.4'],
+    [DatabaseBackend::MySQL, 'mysql', '8.4.2'],
+    [DatabaseBackend::MariaDB, 'mysql', '10.11.8-MariaDB'],
+    [DatabaseBackend::MariaDB, 'mysql', '5.5.5-10.11.8-MariaDB'],
+] as [$backend, $driver, $version]) {
+    $backend->assertServerIdentity($driver, $version);
+}
+foreach ([
+    [DatabaseBackend::PostgreSQL, 'mysql', '8.4.2'],
+    [DatabaseBackend::PostgreSQL, 'pgsql', '15.8'],
+    [DatabaseBackend::MySQL, 'mysql', '10.11.8-MariaDB'],
+    [DatabaseBackend::MariaDB, 'mysql', '8.4.2'],
+    [DatabaseBackend::MariaDB, 'mysql', '5.5.5-10.6.8-MariaDB'],
+    [DatabaseBackend::MariaDB, 'mysql', 'неизвестная версия'],
+] as [$backend, $driver, $version]) {
+    denied(fn() => $backend->assertServerIdentity($driver, $version), 'Принят чужой или неподдерживаемый сервер.');
+}
+foreach ([DatabaseBackend::MySQL, DatabaseBackend::MariaDB] as $backend) {
+    denied(fn() => $backend->validateSettings($settings), 'Разрешён проверяемый TLS без CA.');
+    denied(fn() => $backend->tlsCa(['tls' => 'verify-full', 'tls_ca' => 'https://example.test/ca.pem']), 'Разрешён внешний путь CA.');
+    verify($backend->tlsCa(['tls' => 'disabled']) === null, 'Некорректная конфигурация TLS.');
+}
+$caFixture = sys_get_temp_dir() . '/churchcms-ca-fixture-' . bin2hex(random_bytes(6));
+file_put_contents($caFixture, 'fixture-only');
+try {
+    foreach ([DatabaseBackend::MySQL, DatabaseBackend::MariaDB, DatabaseBackend::PostgreSQL] as $backend) {
+        verify($backend->tlsCa(['tls' => 'verify-full', 'tls_ca' => $caFixture]) === $caFixture, 'Не принят локальный путь CA.');
+    }
+} finally {
+    unlink($caFixture);
+}
 
 $fixture = sys_get_temp_dir() . '/churchcms-storage-binding-' . bin2hex(random_bytes(6));
 mkdir($fixture . '/storage', 0700, true);

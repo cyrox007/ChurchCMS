@@ -122,6 +122,8 @@ check($manager->verify($id), 'Проверка резервной копии н�
 $manifestPath = $backupRoot . '/' . $id . '/manifest.json';
 $manifestJson = file_get_contents($manifestPath);
 $manifest = json_decode($manifestJson, true, 64, JSON_THROW_ON_ERROR);
+check($manifest['database']['driver'] === $db->backend()->value, 'Манифест потерял тип основной СУБД.');
+check(is_string($manifest['database']['server_version'] ?? null) && $manifest['database']['server_version'] !== '', 'Манифест не содержит версию сервера.');
 check($manifest['media']['required_count'] >= 4, 'Не включены оригиналы и производные.');
 check($manifest['media']['archived_count'] === 1, 'Архивный оригинал не включён в снимок.');
 check($manifest['media']['orphan_count'] >= 1, 'Не учтён осиротевший файл.');

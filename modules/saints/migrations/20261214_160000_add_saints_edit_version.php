@@ -28,7 +28,9 @@ return new class implements ReversibleMigration {
         }
         $pdo->exec(match ($driver) {
             'pgsql' => 'ALTER TABLE saints DROP COLUMN edit_version',
-            'mysql' => 'ALTER TABLE saints DROP CHECK saints_edit_version_positive, DROP COLUMN edit_version',
+            'mysql' => stripos((string) $pdo->getAttribute(PDO::ATTR_SERVER_VERSION), 'MariaDB') !== false
+                ? 'ALTER TABLE saints DROP CONSTRAINT saints_edit_version_positive, DROP COLUMN edit_version'
+                : 'ALTER TABLE saints DROP CHECK saints_edit_version_positive, DROP COLUMN edit_version',
         });
     }
 

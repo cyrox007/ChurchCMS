@@ -11,7 +11,8 @@ return [
     'database' => [
         'password' => 'change-me',
         // Тип основной БД фиксируется установщиком; не переключать здесь.
-        // Для PostgreSQL с настроенным доверенным сертификатом: 'tls' => 'verify-full',
+        // Для PostgreSQL, MySQL, MariaDB: 'tls' => 'verify-full',
+        // 'tls_ca' => '/etc/ssl/certs/db-ca.pem', // Обязателен для MySQL/MariaDB.
     ],
     'media' => [
         'archive' => [

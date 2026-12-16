@@ -230,11 +230,8 @@ final class DatabaseManager implements StorageRuntime
         $ca = $backend->tlsCa($settings);
         // Подключение TCP: localhost у pdo_mysql может означать Unix-сокет,
         // который не проверяет имя сервера и не использует TLS.
-        if ($backend !== DatabaseBackend::PostgreSQL && $host === 'localhost') {
-            if ($tls === 'verify-full') {
-                throw new RuntimeException('Для TLS укажите DNS-имя сервера или его IP вместо localhost.');
-            }
-            $host = '127.0.0.1';
+        if ($backend !== DatabaseBackend::PostgreSQL && $host === 'localhost' && $tls === 'verify-full') {
+            throw new RuntimeException('Для TLS укажите DNS-имя сервера или его IP вместо localhost.');
         }
         $dsn = match ($backend) {
             DatabaseBackend::PostgreSQL => "pgsql:host={$host};port={$port};dbname={$database}"
@@ -258,7 +255,7 @@ final class DatabaseManager implements StorageRuntime
             $backend->assertServerIdentity(
                 (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME),
                 (string) $pdo->getAttribute(PDO::ATTR_SERVER_VERSION),
-                false, // Не блокируем прежние установки по новому порогу версии.
+                $backend === DatabaseBackend::MariaDB, // Новый адаптер всегда проверяет минимальную версию.
             );
             if ($tls === 'verify-full' && $backend !== DatabaseBackend::PostgreSQL) {
                 $row = $pdo->query("SHOW SESSION STATUS LIKE 'Ssl_cipher'")->fetch(PDO::FETCH_NUM);
@@ -312,7 +309,7 @@ final class DatabaseManager implements StorageRuntime
         }
 
         // Для существующего SQL-адаптера проверяем прямые разрешения.
-        // Сложные схемы наследования ролей будут расширены в #239.
+        // Сложные схемы наследования ролей не подменяем предположением о наличии прав.
         $required = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'ALTER', 'INDEX', 'DROP', 'REFERENCES'];
         $allowed = [];
         foreach ($pdo->query('SHOW GRANTS FOR CURRENT_USER()')->fetchAll(PDO::FETCH_COLUMN) as $grant) {

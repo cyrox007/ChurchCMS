@@ -22,7 +22,7 @@ final class MigrationRunner implements StorageMigrations
     public function migrate(): array
     {
         $pdo = $this->database->connection();
-        $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $driver = $this->database->backend()->sqlDriver();
 
         $this->ensureTable($pdo, $driver);
         $applied = $this->applied($pdo);
@@ -35,7 +35,7 @@ final class MigrationRunner implements StorageMigrations
                 continue;
             }
 
-            // MySQL фиксирует DDL неявно, поэтому внешняя транзакция вокруг CREATE/ALTER
+            // MySQL и MariaDB фиксируют DDL неявно, поэтому внешняя транзакция вокруг CREATE/ALTER
             // приводит к попытке commit уже завершённой транзакции.
             $transactional = $driver !== 'mysql';
 
@@ -90,7 +90,7 @@ final class MigrationRunner implements StorageMigrations
     public function appliedIds(): array
     {
         $pdo = $this->database->connection();
-        $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $driver = $this->database->backend()->sqlDriver();
         $this->ensureTable($pdo, $driver);
 
         return array_keys($this->applied($pdo));
@@ -131,7 +131,7 @@ final class MigrationRunner implements StorageMigrations
         }
 
         $pdo = $this->database->connection();
-        $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $driver = $this->database->backend()->sqlDriver();
         $this->ensureTable($pdo, $driver);
 
         $available = [];
@@ -271,7 +271,7 @@ final class MigrationRunner implements StorageMigrations
         }
 
         $pdo = $this->database->connection();
-        $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $driver = $this->database->backend()->sqlDriver();
         $this->ensureTable($pdo, $driver);
 
         $available = [];
