@@ -49,7 +49,7 @@ ChurchCMS — самостоятельная CMS на PHP 8.6+ для сайто
 
 - PHP 8.6+;
 - отсутствие обязательных внешних runtime-зависимостей;
-- PDO и поддержка PostgreSQL/MySQL;
+- PDO; основные SQL-хранилища PostgreSQL, MySQL и MariaDB с отдельным выбором типа сервера и профильными сценариями CI;
 - изолированные модули с manifest/runtime-контрактом;
 - заменяемые темы с наследованием;
 - organization-scoped RBAC;

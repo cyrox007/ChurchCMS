@@ -1,6 +1,6 @@
 # Production-развёртывание ChurchCMS
 
-Документ описывает рекомендуемое развёртывание ChurchCMS на обычном Linux VPS с Nginx, PHP-FPM 8.6+ и PostgreSQL либо MySQL. Примеры используют каталог `/var/www/churchcms`, системного пользователя `churchcms` и домен `churchcms.example`.
+Документ описывает рекомендуемое развёртывание ChurchCMS на обычном Linux VPS с Nginx, PHP-FPM 8.6+ и PostgreSQL, MySQL либо MariaDB. Примеры используют каталог `/var/www/churchcms`, системного пользователя `churchcms` и домен `churchcms.example`.
 
 ## 1. Требования
 
@@ -12,7 +12,7 @@
 - Fileinfo;
 - cURL для сетевых интеграций и обновлений;
 - Nginx;
-- PostgreSQL или MySQL;
+- PostgreSQL, MySQL или MariaDB;
 - `cron` и `flock` (`util-linux` в Debian/Ubuntu);
 - действующий HTTPS-сертификат для production.
 
@@ -45,7 +45,7 @@ sudo find /var/www/churchcms -type f -exec chmod 0640 {} \;
 
 ## 3. База данных
 
-ChurchCMS поддерживает PostgreSQL и MySQL. Создайте отдельную БД и отдельного пользователя с правами только на эту БД.
+ChurchCMS предусматривает отдельные подключения PostgreSQL, MySQL и MariaDB. Создайте отдельную БД и отдельного пользователя с правами только на эту БД.
 
 Для PostgreSQL пример выглядит так:
 
@@ -54,7 +54,7 @@ CREATE ROLE churchcms LOGIN PASSWORD 'замените-на-сложный-па�
 CREATE DATABASE churchcms OWNER churchcms;
 ```
 
-Для MySQL:
+Для MySQL и MariaDB (выбирайте в установщике фактический тип сервера):
 
 ```sql
 CREATE DATABASE churchcms CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
