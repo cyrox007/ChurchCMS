@@ -258,6 +258,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 'username' => $username,
                 'password' => $password,
                 'tls' => $tls,
+                'tls_ca' => trim((string) ($_POST['db_tls_ca'] ?? '')),
                 'topology' => 'single-primary',
             ];
             $backend->validateSettings($settings);
@@ -578,8 +579,9 @@ foreach (DatabaseBackend::cases() as $candidate):
 
 <label class="field"><span>Защита соединения</span><select name="db_tls">
 <option value="disabled">Настройки драйвера (без обязательной проверки TLS)</option>
-<option value="verify-full">TLS с проверкой имени и сертификата (PostgreSQL)</option>
-</select><small>Для проверяемого TLS настройте доверенный сертификат на сервере приложения. Другие TLS-адаптеры будут добавлены отдельно.</small></label>
+<option value="verify-full">TLS с проверкой имени и сертификата</option>
+</select><small>Для PostgreSQL допускается стандартное хранилище libpq. Для MySQL и MariaDB укажите локальный CA-файл.</small></label>
+<label class="field"><span>Путь к доверенному CA-файлу на сервере</span><input name="db_tls_ca" placeholder="/etc/ssl/certs/db-ca.pem"></label>
 <div class="hint">Если база ещё не создана, ChurchCMS попробует создать её сама. Если хостинг это запрещает, мастер подскажет создать пустую базу в панели хостинга.</div>
 
 <div class="button-row"><button type="submit" <?= $selected === null ? 'disabled' : '' ?>>Подготовить сайт</button></div>

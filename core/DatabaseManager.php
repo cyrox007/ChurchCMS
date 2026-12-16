@@ -167,7 +167,7 @@ final class DatabaseManager implements StorageRuntime
                     throw new RuntimeException('База уже существует, но подключение к ней не удалось.');
                 }
                 self::assertSchemaRights($server, $backend, $name);
-                $server->exec('CREATE DATABASE ' . $name . ' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+                $server->exec('CREATE DATABASE ' . self::quoteSqlName($name) . ' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
             }
             $pdo = self::openSql($backend, $settings);
         }
@@ -215,6 +215,11 @@ final class DatabaseManager implements StorageRuntime
         }
     }
 
+    private static function quoteSqlName(string $name): string
+    {
+        return chr(96) . $name . chr(96);
+    }
+
     private static function openSql(DatabaseBackend $backend, #[\SensitiveParameter] array $settings): PDO
     {
         $backend->assertAvailable();
@@ -222,29 +227,46 @@ final class DatabaseManager implements StorageRuntime
         $port = (int) ($settings['port'] ?? $backend->defaultPort());
         $database = (string) ($settings['database'] ?? '');
         $tls = $settings['tls'] ?? 'disabled';
-        if (!in_array($tls, ['disabled', 'verify-full'], true)
-            || ($tls === 'verify-full' && $backend !== DatabaseBackend::PostgreSQL)) {
-            throw new RuntimeException('Запрошенный режим TLS недоступен для этого адаптера.');
+        $ca = $backend->tlsCa($settings);
+        // Подключение TCP: localhost у pdo_mysql может означать Unix-сокет,
+        // который не проверяет имя сервера и не использует TLS.
+        if ($backend !== DatabaseBackend::PostgreSQL && $host === 'localhost') {
+            if ($tls === 'verify-full') {
+                throw new RuntimeException('Для TLS укажите DNS-имя сервера или его IP вместо localhost.');
+            }
+            $host = '127.0.0.1';
         }
         $dsn = match ($backend) {
             DatabaseBackend::PostgreSQL => "pgsql:host={$host};port={$port};dbname={$database}"
-                . ($tls === 'verify-full' ? ';sslmode=verify-full' : ''),
-            DatabaseBackend::MySQL => "mysql:host={$host};port={$port}"
+                . ($tls === 'verify-full' ? ';sslmode=verify-full' . ($ca !== null ? ';sslrootcert=' . $ca : '') : ''),
+            DatabaseBackend::MySQL, DatabaseBackend::MariaDB => "mysql:host={$host};port={$port}"
                 . ($database !== '' ? ";dbname={$database}" : '') . ';charset=utf8mb4',
             default => throw new RuntimeException('Нативный адаптер ещё не реализован.'),
         };
+        $options = [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ];
+        if ($backend !== DatabaseBackend::PostgreSQL && $tls === 'verify-full') {
+            $options[\Pdo\Mysql::ATTR_SSL_CA] = $ca;
+            $options[\Pdo\Mysql::ATTR_SSL_VERIFY_SERVER_CERT] = true;
+        }
 
         try {
-            return new PDO(
-                $dsn,
-                (string) ($settings['username'] ?? ''),
-                (string) ($settings['password'] ?? ''),
-                [
-                    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                    PDO::ATTR_EMULATE_PREPARES => false,
-                ],
+            $pdo = new PDO($dsn, (string) ($settings['username'] ?? ''), (string) ($settings['password'] ?? ''), $options);
+            $backend->assertServerIdentity(
+                (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME),
+                (string) $pdo->getAttribute(PDO::ATTR_SERVER_VERSION),
+                false, // Не блокируем прежние установки по новому порогу версии.
             );
+            if ($tls === 'verify-full' && $backend !== DatabaseBackend::PostgreSQL) {
+                $row = $pdo->query("SHOW SESSION STATUS LIKE 'Ssl_cipher'")->fetch(PDO::FETCH_NUM);
+                if (!is_array($row) || !is_string($row[1] ?? null) || $row[1] === '') {
+                    throw new RuntimeException('Не подтверждено защищённое соединение с сервером.');
+                }
+            }
+            return $pdo;
         } catch (PDOException) {
             // DSN, пароль и сообщения сервера не передаются в HTML или журналы.
             throw new RuntimeException('Не удалось подключиться к выбранной базе данных.');
@@ -253,13 +275,10 @@ final class DatabaseManager implements StorageRuntime
 
     private static function assertServer(PDO $pdo, DatabaseBackend $backend, #[\SensitiveParameter] array $settings): void
     {
-        $version = (string) $pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
-        $min = $backend === DatabaseBackend::PostgreSQL ? '16.0' : '8.0';
-        if (($backend === DatabaseBackend::MySQL && stripos($version, 'MariaDB') !== false)
-            || preg_match('/^[0-9]+(?:\.[0-9]+){1,2}/', $version, $match) !== 1
-            || version_compare($match[0], $min, '<')) {
-            throw new RuntimeException('Версия или тип сервера не соответствует выбранному адаптеру.');
-        }
+        $backend->assertServerIdentity(
+            (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME),
+            (string) $pdo->getAttribute(PDO::ATTR_SERVER_VERSION),
+        );
 
         if ($backend === DatabaseBackend::PostgreSQL) {
             $row = $pdo->query("SELECT pg_is_in_recovery() AS recovery, current_setting('transaction_read_only') AS readonly")->fetch();
@@ -271,9 +290,13 @@ final class DatabaseManager implements StorageRuntime
                 throw new RuntimeException('Не подтверждено защищённое соединение с PostgreSQL.');
             }
         } else {
-            $row = $pdo->query('SELECT @@global.read_only AS readonly, @@global.super_read_only AS superreadonly')->fetch();
+            // MariaDB не имеет переменной super_read_only, используемой MySQL.
+            $sql = $backend === DatabaseBackend::MariaDB
+                ? 'SELECT @@global.read_only AS readonly, 0 AS superreadonly'
+                : 'SELECT @@global.read_only AS readonly, @@global.super_read_only AS superreadonly';
+            $row = $pdo->query($sql)->fetch();
             if (!is_array($row) || self::truth($row['readonly']) || self::truth($row['superreadonly'])) {
-                throw new RuntimeException('Требуется доступная для записи основная MySQL.');
+                throw new RuntimeException('Требуется доступный для записи основной сервер ' . $backend->label() . '.');
             }
         }
     }
@@ -308,7 +331,7 @@ final class DatabaseManager implements StorageRuntime
             $allowed = array_merge($allowed, $privileges);
         }
         if (array_diff($required, $allowed) !== []) {
-            throw new RuntimeException('Не подтверждены прямые права на создание и изменение структуры и данных MySQL.');
+            throw new RuntimeException('Не подтверждены прямые права на создание и изменение структуры и данных выбранного SQL-сервера.');
         }
     }
 

@@ -30,9 +30,10 @@ final class DatabaseRestoreManager implements StorageRestore
         $database = $this->databaseManifest($path);
 
         $pdo = $this->database->connection();
-        $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $backend = $this->database->backend();
+        $driver = $backend->sqlDriver();
 
-        if (($database['driver'] ?? null) !== $driver) {
+        if (($database['driver'] ?? null) !== $backend->value) {
             throw new RuntimeException('Драйвер базы данных резервной копии не совпадает с текущей установкой.');
         }
 

@@ -330,7 +330,8 @@ final class BackupManager implements StorageBackup
         }
 
         $pdo = $this->database->connection();
-        $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $backend = $this->database->backend();
+        $driver = $backend->sqlDriver();
         if (!in_array($driver, ['pgsql', 'mysql'], true)) {
             throw new RuntimeException('Резервное копирование этой базы данных не поддерживается.');
         }
@@ -375,7 +376,8 @@ final class BackupManager implements StorageBackup
             $pdo->commit();
 
             return [
-                'driver' => $driver,
+                'driver' => $backend->value,
+                'server_version' => (string) $pdo->getAttribute(PDO::ATTR_SERVER_VERSION),
                 'encoding' => 'base64-or-null',
                 'tables' => $tables,
             ];

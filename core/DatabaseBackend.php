@@ -56,9 +56,41 @@ enum DatabaseBackend: string
     public function implemented(): bool
     {
         return match ($this) {
-            self::PostgreSQL, self::MySQL => true,
+            self::PostgreSQL, self::MySQL, self::MariaDB => true,
             default => false,
         };
+    }
+
+    /** Семейство PDO и исторических миграций не является идентификатором сервера. */
+    public function sqlDriver(): string
+    {
+        return match ($this) {
+            self::PostgreSQL => 'pgsql',
+            self::MySQL, self::MariaDB => 'mysql',
+            default => throw new RuntimeException('Выбрано нереляционное хранилище.'),
+        };
+    }
+
+    public function minimumServerVersion(): string
+    {
+        return match ($this) {
+            self::PostgreSQL => '16.0',
+            self::MySQL => '8.0',
+            self::MariaDB => '10.11',
+            default => throw new RuntimeException('Выбрано нереляционное хранилище.'),
+        };
+    }
+
+    public function assertServerIdentity(string $driver, string $version, bool $checkMinimum = true): void
+    {
+        $maria = stripos($version, 'MariaDB') !== false;
+        $normalized = $maria ? preg_replace('/^5\.5\.5-/', '', $version) : $version;
+        if ($driver !== $this->sqlDriver()
+            || ($driver === 'mysql' && $maria !== ($this === self::MariaDB))
+            || preg_match('/^[0-9]+(?:\.[0-9]+){1,2}/', $normalized, $match) !== 1
+            || ($checkMinimum && version_compare($match[0], $this->minimumServerVersion(), '<'))) {
+            throw new RuntimeException('Тип или версия сервера не соответствует выбранной СУБД.');
+        }
     }
 
     public function available(): bool
@@ -96,10 +128,31 @@ enum DatabaseBackend: string
         ) {
             throw new InvalidArgumentException('Некорректные параметры соединения, TLS или топологии базы.');
         }
-        if ($tls === 'verify-full' && $this !== self::PostgreSQL) {
-            // До #239 не допускаем непроверенный TLS вместо обещанной проверки сертификата.
-            throw new RuntimeException('Проверяемый TLS для выбранного адаптера ещё не реализован.');
+        $this->tlsCa($settings);
+    }
+
+    /** Путь задаётся администратором сервера, а не загружается по сети. */
+    public function tlsCa(#[\SensitiveParameter] array $settings): ?string
+    {
+        $mode = $settings['tls'] ?? 'disabled';
+        if (!in_array($mode, ['disabled', 'verify-full'], true)) {
+            throw new InvalidArgumentException('Некорректный режим TLS.');
         }
+        if ($mode === 'disabled') {
+            return null;
+        }
+        $ca = $settings['tls_ca'] ?? null;
+        if ($ca === null || $ca === '') {
+            if ($this === self::PostgreSQL) {
+                return null; // Стандартное доверенное хранилище libpq.
+            }
+            throw new RuntimeException('Для проверяемого TLS требуется локальный CA-файл.');
+        }
+        if (!is_string($ca) || preg_match('~^(?:/|[A-Za-z]:/)[A-Za-z0-9_./-]+$~D', $ca) !== 1
+            || !is_file($ca) || !is_readable($ca)) {
+            throw new RuntimeException('Недоступен или некорректен локальный CA-файл TLS.');
+        }
+        return $ca;
     }
 
     public function assertBoundTo(mixed $binding): void

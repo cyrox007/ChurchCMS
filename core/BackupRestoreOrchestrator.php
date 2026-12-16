@@ -121,6 +121,7 @@ final class BackupRestoreOrchestrator
             'database.username' => '',
             'database.password' => '',
             'database.tls' => 'disabled',
+            'database.tls_ca' => '',
             'database.topology' => 'single-primary',
         ];
 

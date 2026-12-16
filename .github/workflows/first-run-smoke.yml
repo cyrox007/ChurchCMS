@@ -85,7 +85,7 @@ jobs:
           done
           csrf="$(sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p' /tmp/churchcms-db-choice.html | head -1)"
           test -n "$csrf"
-          for driver in mariadb mongodb redis; do
+          for driver in mongodb redis; do
             curl --fail --silent --show-error --cookie /tmp/churchcms-first-run.cookies \
               --data-urlencode "csrf_token=$csrf" --data-urlencode 'step=2' \
               --data-urlencode 'site_name=Тест' --data-urlencode 'profile=parish' \
