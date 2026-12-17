@@ -6,28 +6,26 @@ namespace ChurchCMS\Modules\Publications;
 
 use ChurchCMS\Core\ContentRevision;
 use ChurchCMS\Core\ContentRevisionRepository;
-use ChurchCMS\Core\DatabaseManager;
+use ChurchCMS\Core\ContentRevisionStore;
 use InvalidArgumentException;
-use PDO;
 
 final class PublicationRevisionService
 {
-    private ContentRevisionRepository $revisions;
-    private PublicationRepository $publications;
-    private PublicationTaxonomyService $taxonomy;
-
     public function __construct(
-        private readonly PDO $pdo,
+        private readonly ContentRevisionStore $revisions,
+        private readonly PublicationRepository $publications,
+        private readonly PublicationTaxonomyService $taxonomy,
+        private readonly PublicationService $publicationService,
     ) {
-        $this->revisions = new ContentRevisionRepository($pdo);
-        $this->publications = new PublicationRepository($pdo);
-        $this->taxonomy = new PublicationTaxonomyService($pdo);
     }
 
     public static function fromDatabase(): self
     {
         return new self(
-            DatabaseManager::getInstance()->connection(),
+            ContentRevisionRepository::fromDatabase(),
+            PublicationRepository::fromDatabase(),
+            PublicationTaxonomyService::fromDatabase(),
+            PublicationService::fromDatabase(),
         );
     }
 
@@ -128,7 +126,7 @@ final class PublicationRevisionService
             );
         }
 
-        (new PublicationService($this->pdo))->update(
+        $this->publicationService->update(
             publicId: $publication->publicId,
             title: self::requiredString($snapshot, 'title'),
             slug: self::requiredString($snapshot, 'slug'),
