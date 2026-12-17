@@ -253,7 +253,7 @@ jobs:
                LANGUAGE plpgsql
                AS \$\$
                BEGIN
-                   RAISE EXCEPTION 'Искусственная ошибка проверки атомарности';
+                   RAISE EXCEPTION USING MESSAGE = chr(65);
                END;
                \$\$"
           );
