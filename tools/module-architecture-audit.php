@@ -403,6 +403,14 @@ check(
 $xpath->query("//entry");') === [],
     'Комментарий или обычный XPath query ошибочно принят за SQL-зависимость.',
 );
+$transactionReferences = storageDependencyReferences(
+    '<?php use ChurchCMS\\Core\\DatabaseManager; DatabaseManager::getInstance()->transaction(static fn() => null);',
+);
+check(
+    in_array('DatabaseManager', $transactionReferences, true)
+        && in_array('ручная транзакция', $transactionReferences, true),
+    'Не обнаружена совместимая транзакционная граница DatabaseManager.',
+);
 
 $revisionStore = file_get_contents($root . '/core/ContentRevisionStore.php');
 check(
