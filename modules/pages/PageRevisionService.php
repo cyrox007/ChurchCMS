@@ -6,26 +6,24 @@ namespace ChurchCMS\Modules\Pages;
 
 use ChurchCMS\Core\ContentRevision;
 use ChurchCMS\Core\ContentRevisionRepository;
+use ChurchCMS\Core\ContentRevisionStore;
 use InvalidArgumentException;
-use PDO;
 
 final class PageRevisionService
 {
-    private ContentRevisionRepository $revisions;
-    private PageRepository $pages;
-
     public function __construct(
-        private readonly PDO $pdo,
+        private readonly ContentRevisionStore $revisions,
+        private readonly PageRepository $pages,
+        private readonly PageService $pageService,
     ) {
-        $this->revisions = new ContentRevisionRepository($pdo);
-        $this->pages = new PageRepository($pdo);
     }
 
     public static function fromDatabase(): self
     {
         return new self(
-            \ChurchCMS\Core\DatabaseManager::getInstance()
-                ->connection(),
+            ContentRevisionRepository::fromDatabase(),
+            PageRepository::fromDatabase(),
+            PageService::fromDatabase(),
         );
     }
 
@@ -120,7 +118,7 @@ final class PageRevisionService
             'owner_organization_public_id',
         );
 
-        (new PageService($this->pdo))->update(
+        $this->pageService->update(
             publicId: $page->publicId,
             title: self::requiredString($snapshot, 'title'),
             slug: self::requiredString($snapshot, 'slug'),

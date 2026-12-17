@@ -33,6 +33,7 @@ foreach ([
     'FederationMediaSyncWorker.php',
     'FederationSyncCoordinator.php',
     'FederationSyncDashboardService.php',
+    'OrganizationStore.php',
     'OrganizationRepository.php',
     'OrganizationAccessService.php',
     'FederationRepository.php',

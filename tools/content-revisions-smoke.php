@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use ChurchCMS\Core\ContentRevisionRepository;
+use ChurchCMS\Core\ContentRevisionStore;
 use ChurchCMS\Modules\Organizations\OrganizationService;
 use ChurchCMS\Modules\Pages\PageRepository;
 use ChurchCMS\Modules\Pages\PageRevisionService;
@@ -15,6 +17,11 @@ use ChurchCMS\Modules\Publications\PublicationTaxonomyService;
 use ChurchCMS\Modules\Publications\PublicationType;
 
 require dirname(__DIR__) . '/core.php';
+
+if (!(ContentRevisionRepository::fromDatabase() instanceof ContentRevisionStore)) {
+    fwrite(STDERR, "SQL-адаптер истории не реализует предметный контракт.\n");
+    exit(1);
+}
 
 $organizations = OrganizationService::fromDatabase();
 $root = $organizations->ensureSiteRoot(

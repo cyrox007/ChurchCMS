@@ -17,6 +17,7 @@ on:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'app/services/AuthorizationService.php'
       - 'modules/organizations/**'

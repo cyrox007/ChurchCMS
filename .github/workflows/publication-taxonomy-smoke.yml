@@ -11,17 +11,20 @@ on:
       - 'themes/default/templates/publications/**'
       - 'themes/default/assets/css/site.css'
       - 'themes/default/theme.json'
+      - 'tools/module-architecture-audit.php'
       - '.github/workflows/publication-taxonomy-smoke.yml'
   pull_request:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'modules/publications/**'
       - 'themes/default/templates/admin/publications/editor.php'
       - 'themes/default/templates/publications/**'
       - 'themes/default/assets/css/site.css'
       - 'themes/default/theme.json'
+      - 'tools/module-architecture-audit.php'
       - '.github/workflows/publication-taxonomy-smoke.yml'
 
 permissions:
@@ -61,6 +64,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          php -l modules/publications/PublicationStore.php
+          php -l modules/publications/PublicationTaxonomyStore.php
+          php -l modules/publications/PublicationRepository.php
           php -l modules/publications/PublicationTaxonomyRepository.php
           php -l modules/publications/PublicationTaxonomyService.php
           php -l modules/publications/PublicationService.php
@@ -69,6 +75,7 @@ jobs:
           php -l modules/publications/PublicationsApiController.php
           php -l modules/publications/PublicationApiResource.php
           php -l modules/publications/PublicationSyndicationProvider.php
+          php -l tools/module-architecture-audit.php
           php -l modules/publications/migrations/20260927_081000_create_publication_taxonomy.php
           php -l themes/default/templates/admin/publications/editor.php
           php -l themes/default/templates/publications/index.php
@@ -117,6 +124,15 @@ jobs:
           $service = \ChurchCMS\Modules\Publications\PublicationService::fromDatabase();
           $repository = \ChurchCMS\Modules\Publications\PublicationRepository::fromDatabase();
           $taxonomy = \ChurchCMS\Modules\Publications\PublicationTaxonomyService::fromDatabase();
+          $taxonomyRepository = \ChurchCMS\Modules\Publications\PublicationTaxonomyRepository::fromDatabase();
+
+          if (
+              !($repository instanceof \ChurchCMS\Modules\Publications\PublicationStore)
+              || !($taxonomyRepository instanceof \ChurchCMS\Modules\Publications\PublicationTaxonomyStore)
+          ) {
+              fwrite(STDERR, "SQL-адаптеры публикаций не реализуют предметные контракты.\n");
+              exit(1);
+          }
 
           $firstId = $service->createDraft(
               title: "Первая публикация",
@@ -224,6 +240,76 @@ jobs:
               exit(1);
           }
 
+          $beforeFailure = $repository->findByPublicId($firstId);
+          if ($beforeFailure === null) {
+              fwrite(STDERR, "Публикация перед проверкой отката не найдена.\n");
+              exit(1);
+          }
+          $beforeFailureTaxonomy = $taxonomy->forPublication($beforeFailure->id);
+
+          $pdo->exec(
+              "CREATE OR REPLACE FUNCTION churchcms_fail_taxonomy_smoke()
+               RETURNS trigger
+               LANGUAGE plpgsql
+               AS \$\$
+               BEGIN
+                   RAISE EXCEPTION USING MESSAGE = chr(65);
+               END;
+               \$\$"
+          );
+          $pdo->exec(
+              "CREATE TRIGGER churchcms_fail_taxonomy_smoke
+               BEFORE INSERT ON publication_tag_links
+               FOR EACH ROW
+               EXECUTE FUNCTION churchcms_fail_taxonomy_smoke()"
+          );
+
+          $failedAsExpected = false;
+          try {
+              $service->update(
+                  publicId: $firstId,
+                  title: "Изменение не должно сохраниться",
+                  slug: $beforeFailure->slug,
+                  type: $beforeFailure->type,
+                  excerpt: $beforeFailure->excerpt,
+                  bodyHtml: $beforeFailure->bodyHtml,
+                  authorName: $beforeFailure->authorName,
+                  syndicationTargets: $beforeFailure->syndicationTargets,
+                  commentsEnabled: $beforeFailure->commentsEnabled,
+                  categoryNames: ["Новая категория"],
+                  tagNames: ["Тестовый сбой"],
+              );
+          } catch (\PDOException) {
+              $failedAsExpected = true;
+          } finally {
+              $pdo->exec(
+                  "DROP TRIGGER IF EXISTS churchcms_fail_taxonomy_smoke
+                   ON publication_tag_links"
+              );
+              $pdo->exec(
+                  "DROP FUNCTION IF EXISTS churchcms_fail_taxonomy_smoke()"
+              );
+          }
+
+          if (!$failedAsExpected) {
+              fwrite(STDERR, "Искусственная ошибка таксономии не возникла.\n");
+              exit(1);
+          }
+
+          $afterFailure = $repository->findByPublicId($firstId);
+          $afterFailureTaxonomy = $taxonomy->forPublication($beforeFailure->id);
+          if (
+              $afterFailure === null
+              || $afterFailure->title !== $beforeFailure->title
+              || array_column($afterFailureTaxonomy["categories"], "name")
+                  !== array_column($beforeFailureTaxonomy["categories"], "name")
+              || array_column($afterFailureTaxonomy["tags"], "name")
+                  !== array_column($beforeFailureTaxonomy["tags"], "name")
+          ) {
+              fwrite(STDERR, "Неудачное обновление частично изменило публикацию или таксономию.\n");
+              exit(1);
+          }
+
           $orphanCategoryStatement = $pdo->prepare(
               "SELECT COUNT(*)
                FROM publication_categories
@@ -315,6 +401,9 @@ jobs:
 
           echo "Publication taxonomy lifecycle smoke OK\n";
           '
+
+      - name: Проверить архитектурные границы хранилища
+        run: php tools/module-architecture-audit.php
 
       - name: Проверить редактор и публичные шаблоны
         shell: bash
