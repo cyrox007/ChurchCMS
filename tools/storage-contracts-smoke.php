@@ -10,10 +10,12 @@ use ChurchCMS\Core\MigrationExecutor;
 use ChurchCMS\Core\MigrationRunner;
 use ChurchCMS\Core\ReversibleMigration;
 use ChurchCMS\Core\AdminUserStore;
+use ChurchCMS\Core\AdminAuthorizationStore;
 use ChurchCMS\Core\Config;
 use ChurchCMS\Core\Request;
 use ChurchCMS\Core\SessionSecurity;
 use ChurchCMS\App\Services\AdminAuthService;
+use ChurchCMS\App\Services\AuthorizationService;
 
 $root = dirname(__DIR__);
 require_once $root . '/core/DatabaseBackend.php';
@@ -29,7 +31,9 @@ require_once $root . '/core/SessionSecurity.php';
 require_once $root . '/core/Csrf.php';
 require_once $root . '/core/Request.php';
 require_once $root . '/core/AdminUserStore.php';
+require_once $root . '/core/AdminAuthorizationStore.php';
 require_once $root . '/app/services/AdminAuthService.php';
+require_once $root . '/app/services/AuthorizationService.php';
 
 function verify(bool $condition, string $message): void
 {
@@ -214,6 +218,123 @@ try {
         session_save_path($previousSessionPath);
     }
 }
+
+$memoryAuthorization = new class implements AdminAuthorizationStore {
+    public array $calls = [];
+    public bool $permissionResult = false;
+    public ?array $scopeResult = [];
+    public array $roleResult = [];
+
+    public function hasPermission(int $userId, string $permission): bool
+    {
+        $this->calls[] = ['permission', $userId, $permission];
+
+        return $this->permissionResult;
+    }
+
+    public function permissionScopeKeys(
+        int $userId,
+        string $permission,
+        string $siteKey,
+        string $scopeType,
+    ): ?array {
+        $this->calls[] = [
+            'scope',
+            $userId,
+            $permission,
+            $siteKey,
+            $scopeType,
+        ];
+
+        return $this->scopeResult;
+    }
+
+    public function roles(int $userId): array
+    {
+        $this->calls[] = ['roles', $userId];
+
+        return $this->roleResult;
+    }
+};
+
+$authorization = new AuthorizationService($memoryAuthorization);
+verify(
+    !$authorization->hasPermission(0, 'publications.read')
+        && !$authorization->hasPermission(7, ''),
+    'Проверка разрешения приняла пустые входные данные.',
+);
+verify(
+    $memoryAuthorization->calls === [],
+    'Проверка некорректных данных обратилась к хранилищу.',
+);
+
+$memoryAuthorization->permissionResult = true;
+verify(
+    $authorization->hasPermission(7, 'publications.read'),
+    'Сервис не передал проверку разрешения хранилищу.',
+);
+
+$memoryAuthorization->scopeResult = ['org-a', 'org-z'];
+verify(
+    $authorization->permissionScopeKeys(
+        7,
+        ' publications.edit ',
+        ' default ',
+        ' organization ',
+    ) === ['org-a', 'org-z'],
+    'Сервис изменил результат проверки ограниченной области.',
+);
+$lastScopeCall = $memoryAuthorization->calls[array_key_last($memoryAuthorization->calls)];
+verify(
+    $lastScopeCall === [
+        'scope',
+        7,
+        'publications.edit',
+        'default',
+        'organization',
+    ],
+    'Параметры области доступа не нормализованы перед обращением к хранилищу.',
+);
+
+$memoryAuthorization->scopeResult = null;
+verify(
+    $authorization->permissionScopeKeys(
+        7,
+        'publications.edit',
+        'default',
+        'organization',
+    ) === null,
+    'Потеряна семантика глобального разрешения.',
+);
+$memoryAuthorization->scopeResult = [];
+verify(
+    $authorization->permissionScopeKeys(
+        7,
+        'publications.edit',
+        'default',
+        'organization',
+    ) === [],
+    'Потеряна семантика отсутствия разрешения.',
+);
+
+$callsBeforeInvalidScope = count($memoryAuthorization->calls);
+verify(
+    $authorization->permissionScopeKeys(
+        7,
+        'publications.edit',
+        '',
+        'organization',
+    ) === []
+        && count($memoryAuthorization->calls) === $callsBeforeInvalidScope,
+    'Некорректная область доступа передана хранилищу.',
+);
+
+$memoryAuthorization->roleResult = ['editor'];
+verify(
+    $authorization->roles(7) === ['editor'],
+    'Список ролей не возвращён из предметного хранилища.',
+);
+echo "Предметный контракт административных разрешений проверен на подменном хранилище." . PHP_EOL;
 
 verify(array_map(static fn(DatabaseBackend $backend): string => $backend->value, DatabaseBackend::cases())
     === ['pgsql', 'mysql', 'mariadb', 'mongodb', 'redis'], 'Каталог основных баз неполон.');
