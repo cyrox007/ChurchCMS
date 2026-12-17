@@ -63,6 +63,7 @@ jobs:
       - name: Подготовить тестовую установку
         run: |
           set -euo pipefail
+          mkdir -p storage/cache storage/logs storage/sessions storage/rate-limits storage/uploads
           MEDIA_DIR="$(mktemp -d)/churchcms-media"
           mkdir -p "$MEDIA_DIR"
           cat > config/local.php <<PHP
