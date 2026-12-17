@@ -3,5 +3,8 @@
   "name": "Документы",
   "version": "0.1.0",
   "runtime": "runtime.php",
-  "capabilities": []
+  "capabilities": [],
+  "dependencies": [
+    "organizations"
+  ]
 }

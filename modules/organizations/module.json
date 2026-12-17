@@ -6,6 +6,7 @@
   "capabilities": [],
   "exports": [
     "ChurchCMS\\Modules\\Organizations\\OrganizationAccessService",
-    "ChurchCMS\\Modules\\Organizations\\OrganizationUnit"
+    "ChurchCMS\\Modules\\Organizations\\OrganizationUnit",
+    "ChurchCMS\\Modules\\Organizations\\OrganizationStore"
   ]
 }

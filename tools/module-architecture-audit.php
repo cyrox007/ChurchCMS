@@ -217,6 +217,7 @@ foreach ($modules as $id => $manifest) {
         $native = nativeStorageReferences($source);
         $adapter = str_ends_with($path, 'Repository.php')
             || str_ends_with($path, 'DatabaseVpdsImportPort.php')
+            || str_ends_with($path, 'DocumentStorageFactory.php')
             || str_contains(str_replace('\\', '/', $path), '/migrations/');
         if ($native !== [] && !$adapter) {
             $message = "{$id}: прямой нативный клиент вне адаптера (" . basename($path) . '): ' . implode(', ', $native);
@@ -319,6 +320,8 @@ $recordStorageDependency = static function (string $path, string $source) use (
         || $relative === 'modules/migration/DatabaseVpdsImportPort.php'
     ) {
         $category = 'SQL-адаптеры';
+    } elseif ($relative === 'modules/documents/DocumentStorageFactory.php') {
+        $category = 'Сборка предметных хранилищ';
     } elseif (in_array($relative, $storageInfrastructureFiles, true)) {
         $category = 'SQL-инфраструктура';
     } elseif ($references === ['DatabaseManager']) {
@@ -403,6 +406,82 @@ check(
 $xpath->query("//entry");') === [],
     'Комментарий или обычный XPath query ошибочно принят за SQL-зависимость.',
 );
+
+$documentContracts = [
+    'DocumentStore.php' => 'interface DocumentStore',
+    'DocumentCategoryStore.php' => 'interface DocumentCategoryStore',
+    'DocumentFileVersionStore.php' => 'interface DocumentFileVersionStore',
+    'DocumentPartnerTombstoneStore.php' => 'interface DocumentPartnerTombstoneStore',
+];
+foreach ($documentContracts as $file => $declaration) {
+    $source = file_get_contents($root . '/modules/documents/' . $file);
+    check(
+        is_string($source) && str_contains($source, $declaration),
+        'Не найден предметный контракт документов: ' . $file,
+    );
+}
+
+$documentAdapters = [
+    'DocumentRepository.php' => 'implements DocumentStore',
+    'DocumentCategoryRepository.php' => 'implements DocumentCategoryStore',
+    'DocumentFileVersionRepository.php' => 'implements DocumentFileVersionStore',
+    'DocumentPartnerTombstoneRepository.php' => 'implements DocumentPartnerTombstoneStore',
+];
+foreach ($documentAdapters as $file => $declaration) {
+    $source = file_get_contents($root . '/modules/documents/' . $file);
+    check(
+        is_string($source) && str_contains($source, $declaration),
+        'SQL-адаптер документов не реализует предметный контракт: ' . $file,
+    );
+}
+
+$documentBoundaries = [
+    'DocumentService.php' => [
+        'DocumentStore',
+        'OrganizationStore',
+        'DocumentCategoryStore',
+        'DocumentPartnerTombstoneStore',
+    ],
+    'DocumentCategoryService.php' => ['DocumentCategoryStore', 'StorageRuntime'],
+    'DocumentFileVersionService.php' => [
+        'DocumentStore',
+        'DocumentFileVersionStore',
+        'StorageRuntime',
+    ],
+    'FederatedDocumentFeedService.php' => ['DocumentStore'],
+    'DocumentsAdminController.php' => ['DocumentStorageFactory::runtime()->atomic'],
+];
+foreach ($documentBoundaries as $file => $contracts) {
+    $source = file_get_contents($root . '/modules/documents/' . $file);
+    check(is_string($source), 'Не прочитан сценарий документов: ' . $file);
+    check(
+        storageDependencyReferences($source) === [],
+        'Сценарий документов зависит от PDO/DatabaseManager/SQL: ' . $file,
+    );
+    check(
+        preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $source) !== 1,
+        'Сценарий документов содержит SQL или ручную транзакцию: ' . $file,
+    );
+    check(
+        preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $source) !== 1,
+        'Сценарий документов содержит SQL-команду: ' . $file,
+    );
+    foreach ($contracts as $contract) {
+        check(
+            str_contains($source, $contract),
+            'Сценарий документов не использует требуемую границу ' . $contract . ': ' . $file,
+        );
+    }
+}
+
+$documentFactory = file_get_contents($root . '/modules/documents/DocumentStorageFactory.php');
+check(
+    is_string($documentFactory)
+        && str_contains($documentFactory, 'DatabaseManager::getInstance()')
+        && str_contains($documentFactory, 'StorageRuntime'),
+    'Не найден единый составитель предметных хранилищ документов.',
+);
+
 $transactionReferences = storageDependencyReferences(
     '<?php use ChurchCMS\\Core\\DatabaseManager; DatabaseManager::getInstance()->transaction(static fn() => null);',
 );

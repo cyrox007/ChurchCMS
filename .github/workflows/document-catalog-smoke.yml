@@ -5,6 +5,7 @@ on:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'modules/documents/**'
       - 'modules/media/MediaUsageService.php'
@@ -18,6 +19,7 @@ on:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'modules/documents/**'
       - 'modules/media/MediaUsageService.php'
