@@ -288,13 +288,7 @@ foreach ($modules as $id => $manifest) {
 }
 
 // Повторная инвентаризация всех PHP-файлов приложения, ядра и модулей.
-$storageInventory = [
-    'SQL-адаптеры' => [],
-    'SQL-инфраструктура' => [],
-    'SQL-миграции' => [],
-    'Прикладной код с PDO/SQL' => [],
-    'Только DatabaseManager' => [],
-];
+$storageInventory = [];
 $storageInfrastructureFiles = [
     'core/BackupManager.php',
     'core/BackupRestoreOrchestrator.php',
@@ -307,53 +301,33 @@ $storageInfrastructureFiles = [
     'core/SqlMigrationExecutor.php',
     'core/UpdatePackageApplier.php',
 ];
-$repositoryCount = 0;
-$storeContractCount = 0;
-$moduleMigrationCount = 0;
-$databaseMigrationCount = 0;
-$applicationFileCount = 0;
-
 $recordStorageDependency = static function (string $path, string $source) use (
     &$storageInventory,
-    &$repositoryCount,
-    &$storeContractCount,
-    &$moduleMigrationCount,
-    &$applicationFileCount,
     $root,
     $storageInfrastructureFiles,
 ): void {
     $relative = str_replace('\\', '/', substr($path, strlen($root) + 1));
-    $isApplicationFile = preg_match('#^(?:app|core|modules)/#', $relative) === 1;
-    $isMigration = str_contains('/' . $relative, '/migrations/');
-
-    if ($isApplicationFile) {
-        $applicationFileCount++;
-        $repositoryCount += (int) str_ends_with($relative, 'Repository.php');
-        $storeContractCount += (int) str_ends_with($relative, 'Store.php');
-    }
-    if ($isMigration && str_starts_with($relative, 'modules/')) {
-        $moduleMigrationCount++;
-    }
-
     $references = storageDependencyReferences($source);
     if ($references === []) {
         return;
     }
 
-    if ($isMigration) {
-        $storageInventory['SQL-миграции'][] = $relative;
+    if (str_contains('/' . $relative, '/migrations/')) {
+        $category = 'SQL-миграции';
     } elseif (
         str_ends_with($relative, 'Repository.php')
         || $relative === 'modules/migration/DatabaseVpdsImportPort.php'
     ) {
-        $storageInventory['SQL-адаптеры'][] = $relative . ': ' . implode(', ', $references);
+        $category = 'SQL-адаптеры';
     } elseif (in_array($relative, $storageInfrastructureFiles, true)) {
-        $storageInventory['SQL-инфраструктура'][] = $relative . ': ' . implode(', ', $references);
+        $category = 'SQL-инфраструктура';
     } elseif ($references === ['DatabaseManager']) {
-        $storageInventory['Только DatabaseManager'][] = $relative;
+        $category = 'Только DatabaseManager';
     } else {
-        $storageInventory['Прикладной код с PDO/SQL'][] = $relative . ': ' . implode(', ', $references);
+        $category = 'Прикладной код с PDO/SQL';
     }
+
+    $storageInventory[$category][] = $relative . ': ' . implode(', ', $references);
 };
 
 foreach ($files as $moduleFiles) {
@@ -361,8 +335,7 @@ foreach ($files as $moduleFiles) {
         $recordStorageDependency($path, $source);
     }
 }
-
-foreach (['app', 'core'] as $directory) {
+foreach (['app', 'core', 'database/migrations'] as $directory) {
     $iterator = new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($root . '/' . $directory, FilesystemIterator::SKIP_DOTS),
     );
@@ -372,31 +345,12 @@ foreach (['app', 'core'] as $directory) {
         }
         $path = $file->getPathname();
         $source = file_get_contents($path);
-        check(is_string($source), 'Не прочитан файл: ' . $path);
+        check(is_string($source), 'Не прочитан файл инвентаризации: ' . $path);
         $recordStorageDependency($path, $source);
     }
 }
 
-$databaseMigrations = new RecursiveIteratorIterator(
-    new RecursiveDirectoryIterator($root . '/database/migrations', FilesystemIterator::SKIP_DOTS),
-);
-foreach ($databaseMigrations as $file) {
-    if (!$file->isFile() || $file->isLink() || $file->getExtension() !== 'php') {
-        continue;
-    }
-    $path = $file->getPathname();
-    $source = file_get_contents($path);
-    check(is_string($source), 'Не прочитан файл миграции: ' . $path);
-    $databaseMigrationCount++;
-    $recordStorageDependency($path, $source);
-}
-
-echo '[Инвентаризация хранилища] PHP-файлов app/core/modules: ' . $applicationFileCount . PHP_EOL;
-echo '[Инвентаризация хранилища] SQL-репозиториев: ' . $repositoryCount
-    . '; предметных Store-контрактов: ' . $storeContractCount . PHP_EOL;
-echo '[Инвентаризация хранилища] SQL-миграций: ' . ($moduleMigrationCount + $databaseMigrationCount)
-    . ' (модули: ' . $moduleMigrationCount . '; ядро: ' . $databaseMigrationCount . ')' . PHP_EOL;
-
+ksort($storageInventory);
 foreach ($storageInventory as $category => $entries) {
     sort($entries, SORT_STRING);
     echo '[Инвентаризация хранилища] ' . $category . ': ' . count($entries) . PHP_EOL;
