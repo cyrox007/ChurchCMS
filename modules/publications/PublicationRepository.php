@@ -477,6 +477,17 @@ final class PublicationRepository implements PublicationStore
         return is_array($row) ? $this->hydrate($row) : null;
     }
 
+    public function findByPublicIdAnySite(string $publicId): ?Publication
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT * FROM publications WHERE public_id = :public_id LIMIT 1'
+        );
+        $statement->execute(['public_id' => $publicId]);
+        $row = $statement->fetch();
+
+        return is_array($row) ? $this->hydrate($row) : null;
+    }
+
     public function findById(int $id): ?Publication
     {
         if ($id <= 0) {

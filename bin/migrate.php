@@ -5,39 +5,43 @@ declare(strict_types=1);
 
 use ChurchCMS\Core\DatabaseManager;
 use ChurchCMS\Core\MigrationRunner;
+use ChurchCMS\Core\SqlMigrationExecutor;
 
 $root = dirname(__DIR__);
 require $root . '/core.php';
 
 try {
-    $runner = new MigrationRunner(DatabaseManager::getInstance(), $root);
+    $runner = new MigrationRunner(
+        new SqlMigrationExecutor(DatabaseManager::getInstance()),
+        $root,
+    );
     $command = $argv[1] ?? 'migrate';
 
     if ($command === 'validate') {
         $migrations = $runner->validate();
-        echo sprintf("Migration validation OK: %d migration(s).\n", count($migrations));
+        echo sprintf("Проверка миграций завершена: %d шт.", count($migrations)) . PHP_EOL;
         exit(0);
     }
 
     if ($command !== 'migrate') {
-        fwrite(STDERR, "Usage: php bin/migrate.php [migrate|validate]\n");
+        fwrite(STDERR, "Использование: php bin/migrate.php [migrate|validate]" . PHP_EOL);
         exit(2);
     }
 
     $applied = $runner->migrate();
 
     if ($applied === []) {
-        echo "No pending migrations.\n";
+        echo "Нет ожидающих миграций." . PHP_EOL;
         exit(0);
     }
 
     foreach ($applied as $id) {
-        echo "Applied: {$id}\n";
+        echo "Применена: {$id}" . PHP_EOL;
     }
 
-    echo "Migration complete.\n";
+    echo "Применение миграций завершено." . PHP_EOL;
     exit(0);
-} catch (Throwable $e) {
-    fwrite(STDERR, "Migration failed: {$e->getMessage()}\n");
+} catch (Throwable $error) {
+    fwrite(STDERR, "Ошибка миграции: {$error->getMessage()}" . PHP_EOL);
     exit(1);
 }

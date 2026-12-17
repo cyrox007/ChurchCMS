@@ -32,6 +32,9 @@ interface PublicationStore
         string $siteKey = 'default',
     ): ?Publication;
 
+    /** Ищет публикацию по глобально уникальному public_id независимо от сайта. */
+    public function findByPublicIdAnySite(string $publicId): ?Publication;
+
     /** Читает публикацию с блокировкой в рамках текущей атомарной операции. */
     public function findForUpdateByPublicId(
         string $publicId,

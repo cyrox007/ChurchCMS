@@ -8,7 +8,7 @@ use ChurchCMS\Core\DatabaseManager;
 use ChurchCMS\Core\Uuid;
 use PDO;
 
-final class DistributionWebhookDeliveryRepository
+final class DistributionWebhookDeliveryRepository implements DistributionWebhookDeliveryStore
 {
     public function __construct(private readonly PDO $pdo)
     {

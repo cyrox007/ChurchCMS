@@ -10,7 +10,7 @@ use ChurchCMS\Core\Uuid;
 use InvalidArgumentException;
 use PDO;
 
-final class DistributionWebhookEndpointRepository
+final class DistributionWebhookEndpointRepository implements DistributionWebhookEndpointStore
 {
     public function __construct(private readonly PDO $pdo)
     {

@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 use ChurchCMS\Core\AuditLog;
 use ChurchCMS\Core\DatabaseManager;
+use ChurchCMS\Core\Router;
 use ChurchCMS\Modules\DistributionWebhooks\DistributionWebhookDeliveryRepository;
+use ChurchCMS\Modules\DistributionWebhooks\DistributionWebhookDeliveryStore;
 use ChurchCMS\Modules\DistributionWebhooks\DistributionWebhookEndpointRepository;
+use ChurchCMS\Modules\DistributionWebhooks\DistributionWebhookEndpointStore;
+use ChurchCMS\Modules\DistributionWebhooks\DistributionWebhookAdminController;
 use ChurchCMS\Modules\DistributionWebhooks\DistributionWebhookHttpClient;
 use ChurchCMS\Modules\DistributionWebhooks\DistributionWebhookSignature;
 use ChurchCMS\Modules\DistributionWebhooks\DistributionWebhookTransport;
@@ -41,7 +45,7 @@ final class FakeWebhookTransport implements DistributionWebhookTransport
 }
 
 $pdo = DatabaseManager::getInstance()->connection();
-$siteKey = 'default';
+$siteKey = 'webhook-smoke';
 $publicationId = '42f5e0c2-0c98-4f11-9ea3-eac8562dd5e5';
 $now = gmdate('Y-m-d H:i:s');
 
@@ -74,6 +78,13 @@ $statement->execute([
 
 $secret = 'smoke-secret-0123456789-abcdef';
 $endpoints = DistributionWebhookEndpointRepository::fromDatabase();
+if (!$endpoints instanceof DistributionWebhookEndpointStore) {
+    failWebhookSmoke('SQL-адаптер адресатов не реализует предметный контракт');
+}
+$controller = Router::getInstance()->createController(DistributionWebhookAdminController::class);
+if (!$controller instanceof DistributionWebhookAdminController) {
+    failWebhookSmoke('не зарегистрирована фабрика административного контроллера');
+}
 $endpointPublicId = $endpoints->create(
     $siteKey,
     'Smoke endpoint',
@@ -106,6 +117,9 @@ AuditLog::emit(
 );
 
 $deliveries = DistributionWebhookDeliveryRepository::fromDatabase();
+if (!$deliveries instanceof DistributionWebhookDeliveryStore) {
+    failWebhookSmoke('SQL-адаптер очереди не реализует предметный контракт');
+}
 $due = $deliveries->due(10);
 if (count($due) !== 1) {
     failWebhookSmoke('событие публикации не попало в очередь');
@@ -113,6 +127,12 @@ if (count($due) !== 1) {
 $decoded = json_decode((string) $due[0]['payload_json'], true, 32, JSON_THROW_ON_ERROR);
 if (($decoded['data']['public_id'] ?? null) !== $publicationId) {
     failWebhookSmoke('payload не содержит public_id');
+}
+if (($decoded['data']['site_key'] ?? null) !== $siteKey) {
+    failWebhookSmoke('публикация другого сайта не найдена через предметный контракт');
+}
+if (($decoded['data']['canonical_url'] ?? null) !== 'https://example.test/publications/webhook-smoke') {
+    failWebhookSmoke('не сохранена каноническая ссылка публикации');
 }
 if (array_key_exists('body_html', $decoded['data'] ?? [])) {
     failWebhookSmoke('payload не должен содержать body_html');

@@ -342,6 +342,210 @@ check(
     'Сценарий публичного поиска самостоятельно создаёт SQL-адаптер.',
 );
 
+check(
+    str_contains($publicationStore, 'findByPublicIdAnySite')
+        && str_contains($publicationRepository, 'function findByPublicIdAnySite'),
+    'Контракт публикаций не предоставляет поиск по глобальному public_id.',
+);
+
+$webhookEndpointStore = file_get_contents($root . '/modules/distribution_webhooks/DistributionWebhookEndpointStore.php');
+check(is_string($webhookEndpointStore) && str_contains($webhookEndpointStore, 'interface DistributionWebhookEndpointStore'), 'Не найден контракт адресатов исходящих webhooks.');
+$webhookDeliveryStore = file_get_contents($root . '/modules/distribution_webhooks/DistributionWebhookDeliveryStore.php');
+check(is_string($webhookDeliveryStore) && str_contains($webhookDeliveryStore, 'interface DistributionWebhookDeliveryStore'), 'Не найден контракт очереди исходящих webhooks.');
+
+$webhookEndpointRepository = file_get_contents($root . '/modules/distribution_webhooks/DistributionWebhookEndpointRepository.php');
+check(is_string($webhookEndpointRepository) && str_contains($webhookEndpointRepository, 'implements DistributionWebhookEndpointStore'), 'SQL-адаптер адресатов не реализует предметный контракт.');
+$webhookDeliveryRepository = file_get_contents($root . '/modules/distribution_webhooks/DistributionWebhookDeliveryRepository.php');
+check(is_string($webhookDeliveryRepository) && str_contains($webhookDeliveryRepository, 'implements DistributionWebhookDeliveryStore'), 'SQL-адаптер очереди не реализует предметный контракт.');
+
+$webhookScenarios = [
+    'DistributionWebhookService.php' => ['DistributionWebhookEndpointStore', 'DistributionWebhookDeliveryStore'],
+    'DistributionWebhookWorker.php' => ['DistributionWebhookDeliveryStore'],
+    'DistributionWebhookAdminController.php' => ['DistributionWebhookEndpointStore', 'DistributionWebhookDeliveryStore'],
+    'LazyDistributionWebhookListener.php' => ['PublicationStore'],
+];
+foreach ($webhookScenarios as $file => $contracts) {
+    $source = file_get_contents($root . '/modules/distribution_webhooks/' . $file);
+    check(is_string($source), 'Не прочитан сценарий исходящих webhooks: ' . $file);
+    foreach ($contracts as $contract) {
+        check(str_contains($source, $contract), 'Сценарий не использует предметный контракт ' . $contract . ': ' . $file);
+    }
+    check(nativeStorageReferences($source) === [], 'Сценарий исходящих webhooks зависит от нативного клиента: ' . $file);
+    check(!str_contains($source, 'DatabaseManager'), 'Сценарий исходящих webhooks напрямую открывает БД: ' . $file);
+    check(
+        preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $source) !== 1,
+        'Сценарий исходящих webhooks содержит SQL или ручное управление транзакцией: ' . $file,
+    );
+    check(
+        preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $source) !== 1,
+        'Сценарий исходящих webhooks содержит SQL-команду: ' . $file,
+    );
+    check(
+        preg_match('/\bnew\s+DistributionWebhook(?:Endpoint|Delivery)Repository\s*\(/i', $source) !== 1,
+        'Сценарий исходящих webhooks самостоятельно создаёт SQL-адаптер: ' . $file,
+    );
+}
+
+// Общий жизненный цикл миграций не должен знать о PDO и SQL.
+$migrationLifecycleFiles = [
+    'Migration.php',
+    'ReversibleMigration.php',
+    'MigrationExecutor.php',
+    'MigrationRunner.php',
+    'StorageMigrations.php',
+];
+foreach ($migrationLifecycleFiles as $file) {
+    $source = file_get_contents($root . '/core/' . $file);
+    check(is_string($source), 'Не прочитан общий контракт миграций: ' . $file);
+    check(nativeStorageReferences($source) === [], 'Общий жизненный цикл миграций зависит от нативного клиента: ' . $file);
+    check(!str_contains($source, 'DatabaseManager'), 'Общий жизненный цикл миграций напрямую открывает БД: ' . $file);
+    check(
+        preg_match('/\\b(?:SELECT\\s+|INSERT\\s+INTO|UPDATE\\s+[A-Za-z_]|DELETE\\s+FROM)\\b/i', $source) !== 1,
+        'Общий жизненный цикл миграций содержит SQL-команду: ' . $file,
+    );
+}
+$sqlMigration = file_get_contents($root . '/core/SqlMigration.php');
+check(
+    is_string($sqlMigration) && str_contains($sqlMigration, 'interface SqlMigration')
+        && str_contains($sqlMigration, 'PDO'),
+    'Не найден отдельный контракт SQL-миграции.',
+);
+$sqlMigrationExecutor = file_get_contents($root . '/core/SqlMigrationExecutor.php');
+check(
+    is_string($sqlMigrationExecutor)
+        && str_contains($sqlMigrationExecutor, 'implements MigrationExecutor')
+        && str_contains($sqlMigrationExecutor, 'DatabaseManager')
+        && str_contains($sqlMigrationExecutor, 'PDO'),
+    'SQL-исполнитель миграций не изолирован за отдельным адаптером.',
+);
+$migrationRunner = file_get_contents($root . '/core/MigrationRunner.php');
+check(
+    is_string($migrationRunner)
+        && str_contains($migrationRunner, 'MigrationExecutor')
+        && str_contains($migrationRunner, 'executor->migrate')
+        && !str_contains($migrationRunner, 'DatabaseManager'),
+    'Общий координатор миграций не делегирует выполнение адаптеру.',
+);
+
+$adminUserStore = file_get_contents($root . '/core/AdminUserStore.php');
+check(
+    is_string($adminUserStore)
+        && str_contains($adminUserStore, 'interface AdminUserStore')
+        && nativeStorageReferences($adminUserStore) === [],
+    'Предметный контракт учётной записи администратора зависит от нативного хранилища.',
+);
+$adminUserRepository = file_get_contents($root . '/core/AdminUserRepository.php');
+check(
+    is_string($adminUserRepository)
+        && str_contains($adminUserRepository, 'implements AdminUserStore')
+        && str_contains($adminUserRepository, 'DatabaseManager')
+        && str_contains($adminUserRepository, 'PDO'),
+    'SQL-адаптер учётных записей не реализует предметный контракт.',
+);
+$adminAuthService = file_get_contents($root . '/app/services/AdminAuthService.php');
+check(
+    is_string($adminAuthService)
+        && str_contains($adminAuthService, 'AdminUserStore')
+        && !str_contains($adminAuthService, 'DatabaseManager')
+        && nativeStorageReferences($adminAuthService) === [],
+    'Сервис административной аутентификации зависит от нативного хранилища.',
+);
+check(
+    preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $adminAuthService) !== 1
+        && preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $adminAuthService) !== 1,
+    'Сервис административной аутентификации содержит SQL или ручное управление транзакцией.',
+);
+
+$adminAuthorizationStore = file_get_contents($root . '/core/AdminAuthorizationStore.php');
+check(
+    is_string($adminAuthorizationStore)
+        && str_contains($adminAuthorizationStore, 'interface AdminAuthorizationStore')
+        && nativeStorageReferences($adminAuthorizationStore) === [],
+    'Предметный контракт административных разрешений зависит от нативного хранилища.',
+);
+$adminAuthorizationRepository = file_get_contents($root . '/core/AdminAuthorizationRepository.php');
+check(
+    is_string($adminAuthorizationRepository)
+        && str_contains($adminAuthorizationRepository, 'implements AdminAuthorizationStore')
+        && str_contains($adminAuthorizationRepository, 'DatabaseManager')
+        && str_contains($adminAuthorizationRepository, 'PDO'),
+    'SQL-адаптер административных разрешений не реализует предметный контракт.',
+);
+$authorizationService = file_get_contents($root . '/app/services/AuthorizationService.php');
+check(
+    is_string($authorizationService)
+        && str_contains($authorizationService, 'AdminAuthorizationStore')
+        && !str_contains($authorizationService, 'DatabaseManager')
+        && nativeStorageReferences($authorizationService) === [],
+    'Сервис проверки административных разрешений зависит от нативного хранилища.',
+);
+check(
+    preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $authorizationService) !== 1
+        && preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $authorizationService) !== 1,
+    'Сервис проверки административных разрешений содержит SQL или ручное управление транзакцией.',
+);
+
+$adminPasswordResetStore = file_get_contents($root . '/core/AdminPasswordResetStore.php');
+check(
+    is_string($adminPasswordResetStore)
+        && str_contains($adminPasswordResetStore, 'interface AdminPasswordResetStore')
+        && nativeStorageReferences($adminPasswordResetStore) === [],
+    'Предметный контракт восстановления пароля зависит от нативного хранилища.',
+);
+$adminPasswordResetRepository = file_get_contents($root . '/core/AdminPasswordResetRepository.php');
+check(
+    is_string($adminPasswordResetRepository)
+        && str_contains($adminPasswordResetRepository, 'implements AdminPasswordResetStore')
+        && str_contains($adminPasswordResetRepository, 'DatabaseManager')
+        && str_contains($adminPasswordResetRepository, 'PDO'),
+    'SQL-адаптер восстановления пароля не реализует предметный контракт.',
+);
+$adminPasswordResetService = file_get_contents($root . '/app/services/AdminPasswordResetService.php');
+check(
+    is_string($adminPasswordResetService)
+        && str_contains($adminPasswordResetService, 'AdminPasswordResetStore')
+        && !str_contains($adminPasswordResetService, 'DatabaseManager')
+        && nativeStorageReferences($adminPasswordResetService) === [],
+    'Сервис восстановления пароля зависит от нативного хранилища.',
+);
+check(
+    preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $adminPasswordResetService) !== 1
+        && preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $adminPasswordResetService) !== 1,
+    'Сервис восстановления пароля содержит SQL или ручное управление транзакцией.',
+);
+
+$auditLogStore = file_get_contents($root . '/core/AuditLogStore.php');
+check(
+    is_string($auditLogStore)
+        && str_contains($auditLogStore, 'interface AuditLogStore')
+        && nativeStorageReferences($auditLogStore) === [],
+    'Предметный контракт журнала действий зависит от нативного хранилища.',
+);
+$auditLogRepository = file_get_contents($root . '/core/AuditLogRepository.php');
+check(
+    is_string($auditLogRepository)
+        && str_contains($auditLogRepository, 'implements AuditLogStore')
+        && str_contains($auditLogRepository, 'DatabaseManager')
+        && str_contains($auditLogRepository, 'PDO')
+        && str_contains($auditLogRepository, 'INSERT INTO audit_events'),
+    'SQL-адаптер журнала действий не реализует предметный контракт.',
+);
+$auditLog = file_get_contents($root . '/core/AuditLog.php');
+check(
+    is_string($auditLog)
+        && str_contains($auditLog, 'AuditLogStore')
+        && str_contains($auditLog, 'AuditLogRepository::fromDatabase()')
+        && str_contains($auditLog, 'public static function emit(')
+        && !str_contains($auditLog, 'DatabaseManager')
+        && nativeStorageReferences($auditLog) === [],
+    'Фасад журнала действий не использует предметный контракт.',
+);
+check(
+    preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $auditLog) !== 1
+        && preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $auditLog) !== 1,
+    'Фасад журнала действий содержит SQL или ручное управление транзакцией.',
+);
+
 $saints = $modules['saints'];
 $organizations = $modules['organizations'];
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationAccessService') === [], 'Публичный контракт ошибочно запрещён.');

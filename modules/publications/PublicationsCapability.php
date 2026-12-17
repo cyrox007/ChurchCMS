@@ -14,6 +14,12 @@ final class PublicationsCapability
         return PublicationRepository::fromDatabase();
     }
 
+    /** Возвращает предметный контракт, не раскрывая SQL-адаптер потребителям модуля. */
+    public function store(): PublicationStore
+    {
+        return $this->repository();
+    }
+
     public function service(): PublicationService
     {
         return PublicationService::fromDatabase();

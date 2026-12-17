@@ -5,11 +5,14 @@ on:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'core/AuditLog.php'
       - 'core/DistributionEventListener.php'
       - 'core/DistributionEventRegistry.php'
       - 'modules/distribution_webhooks/**'
+      - 'modules/publications/**'
+      - 'tools/module-architecture-audit.php'
       - 'themes/default/theme.json'
       - 'themes/default/templates/admin/distribution-webhooks.php'
       - 'bin/distribution-webhooks.php'
@@ -19,11 +22,14 @@ on:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'core/AuditLog.php'
       - 'core/DistributionEventListener.php'
       - 'core/DistributionEventRegistry.php'
       - 'modules/distribution_webhooks/**'
+      - 'modules/publications/**'
+      - 'tools/module-architecture-audit.php'
       - 'themes/default/theme.json'
       - 'themes/default/templates/admin/distribution-webhooks.php'
       - 'bin/distribution-webhooks.php'
@@ -64,10 +70,15 @@ jobs:
           set -euo pipefail
           php -l core/AuditLog.php
           find modules/distribution_webhooks -name '*.php' -print0 | xargs -0 -n1 php -l
+          php -l modules/publications/PublicationStore.php
+          php -l modules/publications/PublicationRepository.php
+          php -l modules/publications/PublicationsCapability.php
+          php -l tools/module-architecture-audit.php
           php -l bin/distribution-webhooks.php
           php -l tools/distribution-webhooks-smoke.php
           php -l themes/default/templates/admin/distribution-webhooks.php
           php bin/migrate.php validate
+          php tools/module-architecture-audit.php
           php bin/theme-check.php
       - name: Подготовить PostgreSQL
         run: |
@@ -125,10 +136,15 @@ jobs:
           set -euo pipefail
           php -l core/AuditLog.php
           find modules/distribution_webhooks -name '*.php' -print0 | xargs -0 -n1 php -l
+          php -l modules/publications/PublicationStore.php
+          php -l modules/publications/PublicationRepository.php
+          php -l modules/publications/PublicationsCapability.php
+          php -l tools/module-architecture-audit.php
           php -l bin/distribution-webhooks.php
           php -l tools/distribution-webhooks-smoke.php
           php -l themes/default/templates/admin/distribution-webhooks.php
           php bin/migrate.php validate
+          php tools/module-architecture-audit.php
           php bin/theme-check.php
       - name: Подготовить MySQL
         run: |

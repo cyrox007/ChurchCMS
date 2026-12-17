@@ -13,6 +13,12 @@ use Throwable;
 
 final class DistributionWebhookAdminController
 {
+    public function __construct(
+        private readonly DistributionWebhookEndpointStore $endpoints,
+        private readonly DistributionWebhookDeliveryStore $deliveries,
+    ) {
+    }
+
     public function index(Request $request): never
     {
         AdminAuthorization::requirePermission(
@@ -25,10 +31,8 @@ final class DistributionWebhookAdminController
             'admin.distribution_webhooks',
             [
                 'title' => 'Исходящие webhooks',
-                'endpoints' => DistributionWebhookEndpointRepository::fromDatabase()
-                    ->all('default'),
-                'deliveries' => DistributionWebhookDeliveryRepository::fromDatabase()
-                    ->recent(100),
+                'endpoints' => $this->endpoints->all('default'),
+                'deliveries' => $this->deliveries->recent(100),
                 'canManage' => AdminAuthorization::can(
                     $request,
                     'distribution_webhooks.manage',
@@ -52,14 +56,13 @@ final class DistributionWebhookAdminController
         }
 
         try {
-            $publicId = DistributionWebhookEndpointRepository::fromDatabase()
-                ->create(
-                    siteKey: 'default',
-                    name: (string) $request->post('name', ''),
-                    endpointUrl: (string) $request->post('endpoint_url', ''),
-                    secret: (string) $request->post('secret', ''),
-                    eventTypes: array_values(array_filter($events, 'is_string')),
-                );
+            $publicId = $this->endpoints->create(
+                siteKey: 'default',
+                name: (string) $request->post('name', ''),
+                endpointUrl: (string) $request->post('endpoint_url', ''),
+                secret: (string) $request->post('secret', ''),
+                eventTypes: array_values(array_filter($events, 'is_string')),
+            );
             self::audit($request, 'distribution_webhook.created', $publicId);
             Response::redirectLocal('/admin/distribution-webhooks?status=created');
         } catch (Throwable $error) {
@@ -70,15 +73,15 @@ final class DistributionWebhookAdminController
 
     public function enable(Request $request, string $publicId): never
     {
-        self::setActive($request, $publicId, true);
+        $this->setActive($request, $publicId, true);
     }
 
     public function disable(Request $request, string $publicId): never
     {
-        self::setActive($request, $publicId, false);
+        $this->setActive($request, $publicId, false);
     }
 
-    private static function setActive(
+    private function setActive(
         Request $request,
         string $publicId,
         bool $active,
@@ -89,7 +92,7 @@ final class DistributionWebhookAdminController
         );
 
         try {
-            DistributionWebhookEndpointRepository::fromDatabase()->setActive(
+            $this->endpoints->setActive(
                 trim($publicId),
                 $active,
                 'default',
