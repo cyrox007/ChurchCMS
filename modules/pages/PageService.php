@@ -282,7 +282,7 @@ final class PageService
 
         try {
             $page = $this->requiredPage($publicId, $siteKey);
-            (new PageRevisionService($this->pdo))->capture($page);
+            PageRevisionService::fromDatabase()->capture($page);
 
             $parent = $this->parent($parentPublicId, $siteKey);
 
@@ -389,7 +389,7 @@ final class PageService
                 $publicId,
                 $siteKey,
             );
-            (new PageRevisionService($this->pdo))->capture($page);
+            PageRevisionService::fromDatabase()->capture($page);
 
             $parent = $page->parentId !== null
                 ? $this->repository->findById(
@@ -472,7 +472,7 @@ final class PageService
                 $publicId,
                 $siteKey,
             );
-            (new PageRevisionService($this->pdo))->capture($page);
+            PageRevisionService::fromDatabase()->capture($page);
 
             $parent = $this->parent(
                 $newParentPublicId,
