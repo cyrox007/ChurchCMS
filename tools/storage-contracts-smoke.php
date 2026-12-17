@@ -11,11 +11,15 @@ use ChurchCMS\Core\MigrationRunner;
 use ChurchCMS\Core\ReversibleMigration;
 use ChurchCMS\Core\AdminUserStore;
 use ChurchCMS\Core\AdminAuthorizationStore;
+use ChurchCMS\Core\AdminPasswordResetStore;
 use ChurchCMS\Core\Config;
 use ChurchCMS\Core\Request;
 use ChurchCMS\Core\SessionSecurity;
 use ChurchCMS\App\Services\AdminAuthService;
 use ChurchCMS\App\Services\AuthorizationService;
+use ChurchCMS\App\Services\AdminPasswordResetService;
+use ChurchCMS\App\Services\PasswordResetMessage;
+use ChurchCMS\App\Services\PasswordResetTransport;
 
 $root = dirname(__DIR__);
 require_once $root . '/core/DatabaseBackend.php';
@@ -32,8 +36,12 @@ require_once $root . '/core/Csrf.php';
 require_once $root . '/core/Request.php';
 require_once $root . '/core/AdminUserStore.php';
 require_once $root . '/core/AdminAuthorizationStore.php';
+require_once $root . '/core/AdminPasswordResetStore.php';
 require_once $root . '/app/services/AdminAuthService.php';
 require_once $root . '/app/services/AuthorizationService.php';
+require_once $root . '/app/services/PasswordResetMessage.php';
+require_once $root . '/app/services/PasswordResetTransport.php';
+require_once $root . '/app/services/AdminPasswordResetService.php';
 
 function verify(bool $condition, string $message): void
 {
@@ -335,6 +343,260 @@ verify(
     'Список ролей не возвращён из предметного хранилища.',
 );
 echo "Предметный контракт административных разрешений проверен на подменном хранилище." . PHP_EOL;
+
+$memoryPasswordResetStore = new class implements AdminPasswordResetStore {
+    public array $calls = [];
+    public array $tokens = [];
+    public array $user = [
+        'id' => 17,
+        'email' => 'reset@example.invalid',
+        'display_name' => 'Тестовый администратор',
+        'status' => 'active',
+    ];
+    public string $passwordHash;
+    public int $authVersion = 3;
+
+    public function __construct()
+    {
+        $hash = password_hash(
+            'Current-password-123',
+            PASSWORD_BCRYPT,
+            ['cost' => 4],
+        );
+        if (!is_string($hash)) {
+            throw new RuntimeException('Не создан тестовый хеш пароля.');
+        }
+        $this->passwordHash = $hash;
+    }
+
+    public function findActiveUserByEmail(string $email): ?array
+    {
+        $this->calls[] = ['find', $email];
+
+        if (
+            $this->user['status'] !== 'active'
+            || strtolower((string) $this->user['email']) !== strtolower($email)
+        ) {
+            return null;
+        }
+
+        return [
+            'id' => $this->user['id'],
+            'display_name' => $this->user['display_name'],
+            'email' => $this->user['email'],
+        ];
+    }
+
+    public function issueToken(
+        int $userId,
+        string $tokenHash,
+        string $createdAt,
+        string $expiresAt,
+    ): void {
+        $this->calls[] = ['issue', $userId, $tokenHash];
+
+        foreach ($this->tokens as &$token) {
+            if (
+                $token['user_id'] === $userId
+                && $token['used_at'] === null
+            ) {
+                $token['used_at'] = $createdAt;
+            }
+        }
+        unset($token);
+
+        $this->tokens[$tokenHash] = [
+            'user_id' => $userId,
+            'expires_at' => $expiresAt,
+            'used_at' => null,
+        ];
+    }
+
+    public function tokenIsValid(string $tokenHash, string $now): bool
+    {
+        $token = $this->tokens[$tokenHash] ?? null;
+
+        return is_array($token)
+            && $token['used_at'] === null
+            && $token['expires_at'] > $now
+            && $this->user['status'] === 'active'
+            && (int) $token['user_id'] === (int) $this->user['id'];
+    }
+
+    public function invalidateTokenHash(
+        string $tokenHash,
+        string $usedAt,
+    ): void {
+        $this->calls[] = ['invalidate', $tokenHash];
+
+        if (isset($this->tokens[$tokenHash])) {
+            $this->tokens[$tokenHash]['used_at'] = $usedAt;
+        }
+    }
+
+    public function resetPassword(
+        string $tokenHash,
+        string $now,
+        callable $passwordHashFactory,
+    ): void {
+        $this->calls[] = ['reset', $tokenHash];
+
+        if (!$this->tokenIsValid($tokenHash, $now)) {
+            throw new InvalidArgumentException(
+                'Ссылка восстановления недействительна или истекла.'
+            );
+        }
+
+        $previousHash = $this->passwordHash;
+        $previousVersion = $this->authVersion;
+        $previousTokens = $this->tokens;
+
+        try {
+            $newHash = $passwordHashFactory($this->passwordHash);
+            if ($newHash === '') {
+                throw new RuntimeException('Пустой хеш пароля.');
+            }
+
+            $this->passwordHash = $newHash;
+            $this->authVersion = max(1, $this->authVersion + 1);
+
+            foreach ($this->tokens as &$token) {
+                if (
+                    (int) $token['user_id'] === (int) $this->user['id']
+                    && $token['used_at'] === null
+                ) {
+                    $token['used_at'] = $now;
+                }
+            }
+            unset($token);
+        } catch (Throwable $error) {
+            $this->passwordHash = $previousHash;
+            $this->authVersion = $previousVersion;
+            $this->tokens = $previousTokens;
+            throw $error;
+        }
+    }
+};
+
+$memoryPasswordResetTransport = new class implements PasswordResetTransport {
+    public array $messages = [];
+    public bool $fail = false;
+
+    public function deliver(PasswordResetMessage $message): void
+    {
+        $this->messages[] = $message;
+
+        if ($this->fail) {
+            throw new RuntimeException('Тестовый отказ доставки.');
+        }
+    }
+};
+
+$passwordReset = new AdminPasswordResetService(
+    $memoryPasswordResetStore,
+    $memoryPasswordResetTransport,
+    'https://church.example/',
+    600,
+);
+$findCallsBeforeInvalidEmail = count($memoryPasswordResetStore->calls);
+verify(
+    !$passwordReset->requestReset('не-адрес')
+        && count($memoryPasswordResetStore->calls) === $findCallsBeforeInvalidEmail,
+    'Некорректный email передан хранилищу восстановления.',
+);
+verify(
+    !$passwordReset->requestReset('unknown@example.invalid')
+        && $memoryPasswordResetTransport->messages === [],
+    'Неизвестный email получил письмо восстановления.',
+);
+verify(
+    $passwordReset->requestReset(' RESET@example.invalid '),
+    'Сервис не выпустил токен для активной учётной записи.',
+);
+
+$resetTokenFromMessage = static function (PasswordResetMessage $message): string {
+    $query = parse_url($message->resetUrl, PHP_URL_QUERY);
+    if (!is_string($query)) {
+        return '';
+    }
+    parse_str($query, $parameters);
+
+    return is_string($parameters['token'] ?? null)
+        ? $parameters['token']
+        : '';
+};
+$memoryToken = $resetTokenFromMessage(
+    $memoryPasswordResetTransport->messages[0],
+);
+$memoryTokenHash = hash('sha256', $memoryToken);
+verify(
+    preg_match('/^[A-Za-z0-9_-]{43}$/D', $memoryToken) === 1
+        && isset($memoryPasswordResetStore->tokens[$memoryTokenHash])
+        && !isset($memoryPasswordResetStore->tokens[$memoryToken]),
+    'Сервис сохранил открытый токен вместо его хеша.',
+);
+verify(
+    $passwordReset->tokenIsValid($memoryToken),
+    'Сервис не делегировал проверку токена хранилищу.',
+);
+
+$resetCallsBeforeMismatch = count($memoryPasswordResetStore->calls);
+denied(
+    fn() => $passwordReset->resetPassword(
+        $memoryToken,
+        'New-password-123',
+        'different-confirmation',
+    ),
+    'Несовпадающее подтверждение пароля принято.',
+);
+verify(
+    count($memoryPasswordResetStore->calls) === $resetCallsBeforeMismatch
+        && $passwordReset->tokenIsValid($memoryToken),
+    'Ошибка проверки пароля погасила токен или обратилась к хранилищу.',
+);
+denied(
+    fn() => $passwordReset->resetPassword(
+        $memoryToken,
+        'Current-password-123',
+        'Current-password-123',
+    ),
+    'Текущий пароль ошибочно принят как новый.',
+);
+verify(
+    $passwordReset->tokenIsValid($memoryToken)
+        && $memoryPasswordResetStore->authVersion === 3,
+    'Отказ смены пароля не сохранил токен и версию авторизации.',
+);
+
+$passwordReset->resetPassword(
+    $memoryToken,
+    'New-password-456',
+    'New-password-456',
+);
+verify(
+    password_verify(
+        'New-password-456',
+        $memoryPasswordResetStore->passwordHash,
+    )
+        && $memoryPasswordResetStore->authVersion === 4
+        && !$passwordReset->tokenIsValid($memoryToken),
+    'Смена пароля не обновила хеш, версию сессии и статус токена.',
+);
+
+$memoryPasswordResetTransport->fail = true;
+denied(
+    fn() => $passwordReset->requestReset('reset@example.invalid'),
+    'Ошибка доставки письма не была передана вызывающему коду.',
+);
+$failedMemoryToken = $resetTokenFromMessage(
+    $memoryPasswordResetTransport->messages[1],
+);
+verify(
+    $failedMemoryToken !== ''
+        && !$passwordReset->tokenIsValid($failedMemoryToken),
+    'Токен неудачной доставки остался действительным.',
+);
+echo "Предметный контракт восстановления пароля проверен на подменном хранилище." . PHP_EOL;
 
 verify(array_map(static fn(DatabaseBackend $backend): string => $backend->value, DatabaseBackend::cases())
     === ['pgsql', 'mysql', 'mariadb', 'mongodb', 'redis'], 'Каталог основных баз неполон.');

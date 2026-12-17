@@ -485,6 +485,35 @@ check(
     'Сервис проверки административных разрешений содержит SQL или ручное управление транзакцией.',
 );
 
+$adminPasswordResetStore = file_get_contents($root . '/core/AdminPasswordResetStore.php');
+check(
+    is_string($adminPasswordResetStore)
+        && str_contains($adminPasswordResetStore, 'interface AdminPasswordResetStore')
+        && nativeStorageReferences($adminPasswordResetStore) === [],
+    'Предметный контракт восстановления пароля зависит от нативного хранилища.',
+);
+$adminPasswordResetRepository = file_get_contents($root . '/core/AdminPasswordResetRepository.php');
+check(
+    is_string($adminPasswordResetRepository)
+        && str_contains($adminPasswordResetRepository, 'implements AdminPasswordResetStore')
+        && str_contains($adminPasswordResetRepository, 'DatabaseManager')
+        && str_contains($adminPasswordResetRepository, 'PDO'),
+    'SQL-адаптер восстановления пароля не реализует предметный контракт.',
+);
+$adminPasswordResetService = file_get_contents($root . '/app/services/AdminPasswordResetService.php');
+check(
+    is_string($adminPasswordResetService)
+        && str_contains($adminPasswordResetService, 'AdminPasswordResetStore')
+        && !str_contains($adminPasswordResetService, 'DatabaseManager')
+        && nativeStorageReferences($adminPasswordResetService) === [],
+    'Сервис восстановления пароля зависит от нативного хранилища.',
+);
+check(
+    preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $adminPasswordResetService) !== 1
+        && preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $adminPasswordResetService) !== 1,
+    'Сервис восстановления пароля содержит SQL или ручное управление транзакцией.',
+);
+
 $saints = $modules['saints'];
 $organizations = $modules['organizations'];
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationAccessService') === [], 'Публичный контракт ошибочно запрещён.');
