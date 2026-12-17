@@ -24,6 +24,16 @@ use ChurchCMS\App\Services\AuthorizationService;
 use ChurchCMS\App\Services\AdminPasswordResetService;
 use ChurchCMS\App\Services\PasswordResetMessage;
 use ChurchCMS\App\Services\PasswordResetTransport;
+use ChurchCMS\Modules\Documents\DocumentCategoryRepository;
+use ChurchCMS\Modules\Documents\DocumentCategoryStore;
+use ChurchCMS\Modules\Documents\DocumentFileVersion;
+use ChurchCMS\Modules\Documents\DocumentFileVersionRepository;
+use ChurchCMS\Modules\Documents\DocumentFileVersionStore;
+use ChurchCMS\Modules\Documents\DocumentPartnerTombstoneRepository;
+use ChurchCMS\Modules\Documents\DocumentPartnerTombstoneStore;
+use ChurchCMS\Modules\Documents\DocumentRecord;
+use ChurchCMS\Modules\Documents\DocumentRepository;
+use ChurchCMS\Modules\Documents\DocumentStore;
 
 $root = dirname(__DIR__);
 require_once $root . '/core/DatabaseBackend.php';
@@ -50,6 +60,16 @@ require_once $root . '/app/services/AuthorizationService.php';
 require_once $root . '/app/services/PasswordResetMessage.php';
 require_once $root . '/app/services/PasswordResetTransport.php';
 require_once $root . '/app/services/AdminPasswordResetService.php';
+require_once $root . '/modules/documents/DocumentRecord.php';
+require_once $root . '/modules/documents/DocumentFileVersion.php';
+require_once $root . '/modules/documents/DocumentStore.php';
+require_once $root . '/modules/documents/DocumentCategoryStore.php';
+require_once $root . '/modules/documents/DocumentFileVersionStore.php';
+require_once $root . '/modules/documents/DocumentPartnerTombstoneStore.php';
+require_once $root . '/modules/documents/DocumentRepository.php';
+require_once $root . '/modules/documents/DocumentCategoryRepository.php';
+require_once $root . '/modules/documents/DocumentFileVersionRepository.php';
+require_once $root . '/modules/documents/DocumentPartnerTombstoneRepository.php';
 
 function verify(bool $condition, string $message): void
 {
@@ -67,6 +87,24 @@ function denied(callable $action, string $message): void
     }
     throw new RuntimeException($message);
 }
+
+verify(
+    is_subclass_of(DocumentRepository::class, DocumentStore::class),
+    'SQL-адаптер документов не реализует предметный контракт.',
+);
+verify(
+    is_subclass_of(DocumentCategoryRepository::class, DocumentCategoryStore::class),
+    'SQL-адаптер рубрик документов не реализует предметный контракт.',
+);
+verify(
+    is_subclass_of(DocumentFileVersionRepository::class, DocumentFileVersionStore::class),
+    'SQL-адаптер версий файлов не реализует предметный контракт.',
+);
+verify(
+    is_subclass_of(DocumentPartnerTombstoneRepository::class, DocumentPartnerTombstoneStore::class),
+    'SQL-адаптер tombstone документов не реализует предметный контракт.',
+);
+echo "Предметные контракты хранилищ документов связаны с SQL-адаптерами." . PHP_EOL;
 
 $authSessionDirectory = sys_get_temp_dir() . '/churchcms-admin-auth-' . bin2hex(random_bytes(6));
 mkdir($authSessionDirectory, 0700, true);
