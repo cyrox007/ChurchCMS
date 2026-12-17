@@ -5,11 +5,20 @@ declare(strict_types=1);
 use ChurchCMS\Core\DatabaseBackend;
 use ChurchCMS\Core\DatabaseManager;
 use ChurchCMS\Core\StorageRuntime;
+use ChurchCMS\Core\Migration;
+use ChurchCMS\Core\MigrationExecutor;
+use ChurchCMS\Core\MigrationRunner;
+use ChurchCMS\Core\ReversibleMigration;
 
 $root = dirname(__DIR__);
 require_once $root . '/core/DatabaseBackend.php';
 require_once $root . '/core/StorageRuntime.php';
 require_once $root . '/core/DatabaseManager.php';
+require_once $root . '/core/Migration.php';
+require_once $root . '/core/ReversibleMigration.php';
+require_once $root . '/core/MigrationExecutor.php';
+require_once $root . '/core/StorageMigrations.php';
+require_once $root . '/core/MigrationRunner.php';
 
 function verify(bool $condition, string $message): void
 {
@@ -131,7 +140,169 @@ foreach ([null, [], true, false, 0, -1, 'abc', '2', 1.0, '1.2', '999999999999999
 echo "Каталог СУБД, параметры, привязка, часы UTC и версии записей проверены.\n";
 
 
-if (in_array('--sql', $argv, true)) {
+
+ // Проверяем, что общий жизненный цикл работает с миграциями без PDO и SQL.
+foreach ([
+    $root . '/core/Migration.php',
+    $root . '/core/ReversibleMigration.php',
+    $root . '/core/MigrationExecutor.php',
+    $root . '/core/MigrationRunner.php',
+    $root . '/core/StorageMigrations.php',
+] as $path) {
+    $source = file_get_contents($path);
+    verify(is_string($source) && !str_contains($source, 'PDO'), 'Общий контракт миграций зависит от PDO: ' . basename($path));
+}
+verify(
+    array_map(
+        static fn(ReflectionMethod $method): string => $method->getName(),
+        (new ReflectionClass(Migration::class))->getMethods(),
+    ) === ['id'],
+    'Нейтральный контракт миграции содержит операции конкретного хранилища.',
+);
+verify(
+    array_map(
+        static fn(ReflectionMethod $method): string => $method->getName(),
+        (new ReflectionClass(ReversibleMigration::class))->getMethods(),
+    ) === ['id'],
+    'Общий маркер обратимой миграции содержит операции конкретного хранилища.',
+);
+
+$migrationFixture = sys_get_temp_dir() . '/churchcms-migration-lifecycle-' . bin2hex(random_bytes(6));
+mkdir($migrationFixture . '/database/migrations', 0700, true);
+try {
+    file_put_contents(
+        $migrationFixture . '/database/migrations/20990101_000000_document_fixture.php',
+        <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+return new class implements \\ChurchCMS\\Core\\Migration {
+    public function id(): string
+    {
+        return '20990101_000000_document_fixture';
+    }
+};
+PHP,
+    );
+    file_put_contents(
+        $migrationFixture . '/database/migrations/20990101_000001_document_reversible_fixture.php',
+        <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+return new class implements \\ChurchCMS\\Core\\ReversibleMigration {
+    public function id(): string
+    {
+        return '20990101_000001_document_reversible_fixture';
+    }
+};
+PHP,
+    );
+
+    $memoryExecutor = new class implements MigrationExecutor {
+        /** @var list<string> */
+        private array $applied = [];
+
+        public function supports(Migration $migration): bool
+        {
+            return true;
+        }
+
+        public function migrate(array $migrations): array
+        {
+            $executed = [];
+            foreach ($migrations as $migration) {
+                if (in_array($migration->id(), $this->applied, true)) {
+                    continue;
+                }
+                $this->applied[] = $migration->id();
+                $executed[] = $migration->id();
+            }
+            return $executed;
+        }
+
+        public function appliedIds(): array
+        {
+            return $this->applied;
+        }
+
+        public function applyReversible(array $migrations): array
+        {
+            $executed = [];
+            foreach ($migrations as $migration) {
+                if (in_array($migration->id(), $this->applied, true)) {
+                    throw new RuntimeException('Миграция уже применена в проверочном адаптере.');
+                }
+                $this->applied[] = $migration->id();
+                $executed[] = $migration->id();
+            }
+            return $executed;
+        }
+
+        public function rollback(array $migrations): array
+        {
+            $rolledBack = [];
+            foreach ($migrations as $migration) {
+                $id = $migration->id();
+                if (!in_array($id, $this->applied, true)) {
+                    throw new RuntimeException('Проверочный адаптер не нашёл применённую миграцию.');
+                }
+                $this->applied = array_values(array_filter(
+                    $this->applied,
+                    static fn(string $appliedId): bool => $appliedId !== $id,
+                ));
+                $rolledBack[] = $id;
+            }
+            return $rolledBack;
+        }
+    };
+
+    $migrationRunner = new MigrationRunner($memoryExecutor, $migrationFixture);
+    verify(
+        $migrationRunner->validate() === [
+            '20990101_000000_document_fixture',
+            '20990101_000001_document_reversible_fixture',
+        ],
+        'Обнаружение нейтральных миграций нарушило порядок или потребовало БД.',
+    );
+    verify(
+        $migrationRunner->pendingIds() === [
+            '20990101_000000_document_fixture',
+            '20990101_000001_document_reversible_fixture',
+        ],
+        'Не найден список ожидающих нейтральных миграций.',
+    );
+    verify(
+        $migrationRunner->applyReversible(['20990101_000001_document_reversible_fixture'])
+            === ['20990101_000001_document_reversible_fixture'],
+        'Не применена обратимая миграция через нейтральный адаптер.',
+    );
+    verify(
+        $migrationRunner->rollback(['20990101_000001_document_reversible_fixture'])
+            === ['20990101_000001_document_reversible_fixture'],
+        'Не выполнен откат нейтральной миграции через адаптер.',
+    );
+    verify(
+        $migrationRunner->migrate() === [
+            '20990101_000000_document_fixture',
+            '20990101_000001_document_reversible_fixture',
+        ],
+        'Общий координатор не передал миграции выбранному адаптеру.',
+    );
+    verify($migrationRunner->pendingIds() === [], 'После применения остались ожидающие миграции.');
+} finally {
+    foreach (glob($migrationFixture . '/database/migrations/*.php') ?: [] as $file) {
+        unlink($file);
+    }
+    rmdir($migrationFixture . '/database/migrations');
+    rmdir($migrationFixture . '/database');
+    rmdir($migrationFixture);
+}
+echo "Нейтральный жизненный цикл миграций проверен без подключения к БД." . PHP_EOL;
+
+if (in_array('--sql', $argv, true)) {if (in_array('--sql', $argv, true)) {
     require $root . '/core.php';
     $manager = DatabaseManager::getInstance();
     $backend = $manager->backend();

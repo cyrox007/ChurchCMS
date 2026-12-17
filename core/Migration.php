@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace ChurchCMS\Core;
 
-use PDO;
-
+/**
+ * Нейтральное описание миграции, не зависящее от типа хранилища.
+ */
 interface Migration
 {
     public function id(): string;
-
-    public function up(PDO $pdo, string $driver): void;
 }

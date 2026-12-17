@@ -386,7 +386,48 @@ foreach ($webhookScenarios as $file => $contracts) {
     );
 }
 
-$saints = $modules['saints'];
+// Общий жизненный цикл миграций не должен знать о PDO и SQL.
+$migrationLifecycleFiles = [
+    'Migration.php',
+    'ReversibleMigration.php',
+    'MigrationExecutor.php',
+    'MigrationRunner.php',
+    'StorageMigrations.php',
+];
+foreach ($migrationLifecycleFiles as $file) {
+    $source = file_get_contents($root . '/core/' . $file);
+    check(is_string($source), 'Не прочитан общий контракт миграций: ' . $file);
+    check(nativeStorageReferences($source) === [], 'Общий жизненный цикл миграций зависит от нативного клиента: ' . $file);
+    check(!str_contains($source, 'DatabaseManager'), 'Общий жизненный цикл миграций напрямую открывает БД: ' . $file);
+    check(
+        preg_match('/\\b(?:SELECT\\s+|INSERT\\s+INTO|UPDATE\\s+[A-Za-z_]|DELETE\\s+FROM)\\b/i', $source) !== 1,
+        'Общий жизненный цикл миграций содержит SQL-команду: ' . $file,
+    );
+}
+$sqlMigration = file_get_contents($root . '/core/SqlMigration.php');
+check(
+    is_string($sqlMigration) && str_contains($sqlMigration, 'interface SqlMigration')
+        && str_contains($sqlMigration, 'PDO'),
+    'Не найден отдельный контракт SQL-миграции.',
+);
+$sqlMigrationExecutor = file_get_contents($root . '/core/SqlMigrationExecutor.php');
+check(
+    is_string($sqlMigrationExecutor)
+        && str_contains($sqlMigrationExecutor, 'implements MigrationExecutor')
+        && str_contains($sqlMigrationExecutor, 'DatabaseManager')
+        && str_contains($sqlMigrationExecutor, 'PDO'),
+    'SQL-исполнитель миграций не изолирован за отдельным адаптером.',
+);
+$migrationRunner = file_get_contents($root . '/core/MigrationRunner.php');
+check(
+    is_string($migrationRunner)
+        && str_contains($migrationRunner, 'MigrationExecutor')
+        && str_contains($migrationRunner, 'executor->migrate')
+        && !str_contains($migrationRunner, 'DatabaseManager'),
+    'Общий координатор миграций не делегирует выполнение адаптеру.',
+);
+
+$saints = $modules['saints'];$saints = $modules['saints'];
 $organizations = $modules['organizations'];
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationAccessService') === [], 'Публичный контракт ошибочно запрещён.');
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationRepository') !== [], 'Прямой доступ к чужому репозиторию ошибочно разрешён.');
