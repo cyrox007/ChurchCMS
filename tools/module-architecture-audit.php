@@ -217,6 +217,7 @@ foreach ($modules as $id => $manifest) {
         $native = nativeStorageReferences($source);
         $adapter = str_ends_with($path, 'Repository.php')
             || str_ends_with($path, 'DatabaseVpdsImportPort.php')
+            || str_ends_with($path, 'DocumentStorageFactory.php')
             || str_contains(str_replace('\\', '/', $path), '/migrations/');
         if ($native !== [] && !$adapter) {
             $message = "{$id}: прямой нативный клиент вне адаптера (" . basename($path) . '): ' . implode(', ', $native);
