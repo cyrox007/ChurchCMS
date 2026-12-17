@@ -5,27 +5,28 @@ declare(strict_types=1);
 namespace ChurchCMS\Modules\Documents;
 
 use ChurchCMS\Core\Config;
-use ChurchCMS\Core\DatabaseManager;
 use ChurchCMS\Modules\Organizations\FederationLink;
 use ChurchCMS\Modules\Organizations\FederationRemoteProjection;
 use ChurchCMS\Modules\Organizations\FederationRemoteProjectionRepository;
 use ChurchCMS\Modules\Organizations\FederationRepository;
 use DateTimeImmutable;
 use DateTimeZone;
-use PDO;
 
 final class FederatedDocumentFeedService
 {
-    public function __construct(private readonly PDO $pdo)
-    {
+    public function __construct(
+        private readonly DocumentStore $documents,
+        private readonly FederationRepository $links,
+        private readonly FederationRemoteProjectionRepository $projections,
+    ) {
     }
 
     public static function fromDatabase(): self
     {
-        return new self(
-            DatabaseManager::getInstance()->connection(),
-        );
+        return DocumentStorageFactory::federatedDocumentFeedService();
     }
+
+
 
     /**
      * Объединяет локально публичные документы и активные remote projection
@@ -39,12 +40,10 @@ final class FederatedDocumentFeedService
     ): array {
         $limit = max(1, min(50, $limit));
 
-        $local = (new DocumentRepository($this->pdo))
-            ->publishedPublic($siteKey, $limit);
+        $local = $this->documents->publishedPublic($siteKey, $limit);
 
         $links = array_values(array_filter(
-            (new FederationRepository($this->pdo))
-                ->links($siteKey),
+            $this->links->links($siteKey),
             static fn(FederationLink $link): bool =>
                 $link->status === 'active'
                 && $link->relation === 'child'
@@ -56,9 +55,7 @@ final class FederatedDocumentFeedService
             $linkById[$link->id] = $link;
         }
 
-        $remote = (new FederationRemoteProjectionRepository(
-            $this->pdo,
-        ))->activeFromLinks(
+        $remote = $this->projections->activeFromLinks(
             array_keys($linkById),
             'document',
             $limit,
