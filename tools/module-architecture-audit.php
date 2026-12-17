@@ -61,6 +61,93 @@ function nativeStorageReferences(string $source): array
     return array_values(array_unique($references));
 }
 
+/**
+ * Возвращает прямые зависимости файла от PDO, SQL и конкретного диспетчера БД.
+ * Комментарии исключаются, а обычный query() без признаков SQL не учитывается.
+ *
+ * @return list<string>
+ */
+function storageDependencyReferences(string $source): array
+{
+    $native = nativeStorageReferences($source);
+    $usesPdo = array_filter(
+        $native,
+        static fn(string $name): bool => $name === 'pdo'
+            || $name === 'pdoexception'
+            || str_starts_with($name, 'pdo\\'),
+    ) !== [];
+    $usesDatabaseManager = false;
+    $usesSql = false;
+    $usesSqlApi = false;
+    $usesTransaction = false;
+    $tokens = token_get_all($source);
+
+    foreach ($tokens as $index => $token) {
+        if (!is_array($token) || in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true)) {
+            continue;
+        }
+
+        if (in_array($token[0], [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)) {
+            $name = strtolower(ltrim($token[1], '\\'));
+            if ($name === 'databasemanager' || str_ends_with($name, '\\databasemanager')) {
+                $usesDatabaseManager = true;
+            }
+        }
+
+        if (in_array($token[0], [T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE], true)) {
+            $literal = ltrim($token[1], " \t\n\r\0\x0B'\"");
+            if (preg_match(
+                '/^(?:SELECT\s+|INSERT\s+INTO\b|UPDATE\s+[A-Za-z_\x60"]|DELETE\s+FROM\b|CREATE\s+(?:TEMPORARY\s+)?TABLE\b|ALTER\s+TABLE\b|DROP\s+TABLE\b|SHOW\s+(?:TABLES|GRANTS|DATABASES|VARIABLES)\b|WITH\s+[A-Za-z_][A-Za-z0-9_]*\s+AS\b|REPLACE\s+INTO\b|TRUNCATE\s+TABLE\b|PRAGMA\b|LOCK\s+TABLES\b)/i',
+                $literal,
+            ) === 1) {
+                $usesSql = true;
+            }
+        }
+
+        if (!in_array($token[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR], true)) {
+            continue;
+        }
+
+        for ($next = $index + 1; $next < count($tokens); $next++) {
+            $candidate = $tokens[$next];
+            if (is_array($candidate) && in_array($candidate[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+                continue;
+            }
+            if (!is_array($candidate) || $candidate[0] !== T_STRING) {
+                break;
+            }
+
+            $method = strtolower($candidate[1]);
+            if (in_array($method, ['prepare', 'query', 'exec', 'lastinsertid', 'quote'], true)) {
+                $usesSqlApi = true;
+            }
+            if (in_array($method, ['begintransaction', 'commit', 'rollback', 'intransaction', 'transaction'], true)) {
+                $usesTransaction = true;
+            }
+            break;
+        }
+    }
+
+    $references = [];
+    if ($usesPdo) {
+        $references[] = 'PDO';
+    }
+    if ($usesDatabaseManager) {
+        $references[] = 'DatabaseManager';
+    }
+    if ($usesSqlApi && ($usesPdo || $usesSql || $usesDatabaseManager)) {
+        $references[] = 'SQL API';
+    }
+    if ($usesSql) {
+        $references[] = 'SQL-команда';
+    }
+    if ($usesTransaction && ($usesPdo || $usesDatabaseManager)) {
+        $references[] = 'ручная транзакция';
+    }
+
+    return $references;
+}
+
 /** @return list<string> */
 function boundaryErrors(ModuleManifest $source, ModuleManifest $target, string $name): array
 {
@@ -128,7 +215,9 @@ $legacy = [];
 foreach ($modules as $id => $manifest) {
     foreach ($files[$id] ?? [] as $path => $source) {
         $native = nativeStorageReferences($source);
-        $adapter = str_ends_with($path, 'Repository.php') || str_contains(str_replace('\\', '/', $path), '/migrations/');
+        $adapter = str_ends_with($path, 'Repository.php')
+            || str_ends_with($path, 'DatabaseVpdsImportPort.php')
+            || str_contains(str_replace('\\', '/', $path), '/migrations/');
         if ($native !== [] && !$adapter) {
             $message = "{$id}: прямой нативный клиент вне адаптера (" . basename($path) . '): ' . implode(', ', $native);
             if ($manifest->hasArchitectureContract()) {
@@ -198,23 +287,78 @@ foreach ($modules as $id => $manifest) {
     }
 }
 
-// Инвентаризируем также общий код. Миграция его старых прямых
-// зависимостей выполняется при реализации соответствующих адаптеров.
-foreach (['app', 'core'] as $directory) {
-    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/' . $directory, FilesystemIterator::SKIP_DOTS));
+// Повторная инвентаризация всех PHP-файлов приложения, ядра и модулей.
+$storageInventory = [];
+$storageInfrastructureFiles = [
+    'core/BackupManager.php',
+    'core/BackupRestoreOrchestrator.php',
+    'core/DatabaseBackend.php',
+    'core/DatabaseManager.php',
+    'core/DatabaseRestoreManager.php',
+    'core/FileRestoreManager.php',
+    'core/InstallationHealthCheck.php',
+    'core/SqlMigration.php',
+    'core/SqlMigrationExecutor.php',
+    'core/UpdatePackageApplier.php',
+];
+$recordStorageDependency = static function (string $path, string $source) use (
+    &$storageInventory,
+    $root,
+    $storageInfrastructureFiles,
+): void {
+    $relative = str_replace('\\', '/', substr($path, strlen($root) + 1));
+    $references = storageDependencyReferences($source);
+    if ($references === []) {
+        return;
+    }
+
+    if (str_contains('/' . $relative, '/migrations/')) {
+        $category = 'SQL-миграции';
+    } elseif (
+        str_ends_with($relative, 'Repository.php')
+        || $relative === 'modules/migration/DatabaseVpdsImportPort.php'
+    ) {
+        $category = 'SQL-адаптеры';
+    } elseif (in_array($relative, $storageInfrastructureFiles, true)) {
+        $category = 'SQL-инфраструктура';
+    } elseif ($references === ['DatabaseManager']) {
+        $category = 'Только DatabaseManager';
+    } else {
+        $category = 'Прикладной код с PDO/SQL';
+    }
+
+    $storageInventory[$category][] = $relative . ': ' . implode(', ', $references);
+};
+
+foreach ($files as $moduleFiles) {
+    foreach ($moduleFiles as $path => $source) {
+        $recordStorageDependency($path, $source);
+    }
+}
+foreach (['app', 'core', 'database/migrations'] as $directory) {
+    $iterator = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($root . '/' . $directory, FilesystemIterator::SKIP_DOTS),
+    );
     foreach ($iterator as $file) {
         if (!$file->isFile() || $file->isLink() || $file->getExtension() !== 'php') {
             continue;
         }
         $path = $file->getPathname();
         $source = file_get_contents($path);
-        check(is_string($source), 'Не прочитан файл: ' . $path);
-        $native = nativeStorageReferences($source);
-        if ($native !== []) {
-            echo '[Инвентаризация хранилища] ' . substr($path, strlen($root) + 1) . ': ' . implode(', ', $native) . PHP_EOL;
-        }
+        check(is_string($source), 'Не прочитан файл инвентаризации: ' . $path);
+        $recordStorageDependency($path, $source);
     }
 }
+
+ksort($storageInventory);
+foreach ($storageInventory as $category => $entries) {
+    sort($entries, SORT_STRING);
+    echo '[Инвентаризация хранилища] ' . $category . ': ' . count($entries) . PHP_EOL;
+    foreach ($entries as $entry) {
+        echo '  - ' . $entry . PHP_EOL;
+    }
+}
+
 $organizationBoundaryFiles = [
     $root . '/modules/organizations/OrganizationStore.php',
     $root . '/modules/organizations/OrganizationService.php',
@@ -241,6 +385,32 @@ check(
 check(nativeStorageReferences('<?php use PDO; new \Redis();') === ['pdo', 'redis'], 'Не обнаружен нативный клиент.');
 check(nativeStorageReferences('<?php use MongoDB\Driver\Manager;') === ['mongodb\driver\manager'], 'Не обнаружен MongoDB.');
 check(nativeStorageReferences('<?php // PDO Redis') === [], 'Комментарий принят за нативный клиент.');
+$storageReferences = storageDependencyReferences('<?php use PDO; $pdo->prepare("SELECT id FROM records"); $pdo->beginTransaction();');
+check(
+    in_array('PDO', $storageReferences, true)
+        && in_array('SQL API', $storageReferences, true)
+        && in_array('SQL-команда', $storageReferences, true)
+        && in_array('ручная транзакция', $storageReferences, true),
+    'Не обнаружена прямая зависимость от PDO, SQL или ручной транзакции.',
+);
+check(
+    storageDependencyReferences('<?php use ChurchCMS\\Core\\DatabaseManager; DatabaseManager::getInstance();')
+        === ['DatabaseManager'],
+    'Не выделена ссылка на конкретный DatabaseManager.',
+);
+check(
+    storageDependencyReferences('<?php // PDO SELECT FROM records
+$xpath->query("//entry");') === [],
+    'Комментарий или обычный XPath query ошибочно принят за SQL-зависимость.',
+);
+$transactionReferences = storageDependencyReferences(
+    '<?php use ChurchCMS\\Core\\DatabaseManager; DatabaseManager::getInstance()->transaction(static fn() => null);',
+);
+check(
+    in_array('DatabaseManager', $transactionReferences, true)
+        && in_array('ручная транзакция', $transactionReferences, true),
+    'Не обнаружена совместимая транзакционная граница DatabaseManager.',
+);
 
 $revisionStore = file_get_contents($root . '/core/ContentRevisionStore.php');
 check(
