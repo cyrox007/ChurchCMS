@@ -427,7 +427,36 @@ check(
     'Общий координатор миграций не делегирует выполнение адаптеру.',
 );
 
-$saints = $modules['saints'];
+$adminUserStore = file_get_contents($root . '/core/AdminUserStore.php');
+check(
+    is_string($adminUserStore)
+        && str_contains($adminUserStore, 'interface AdminUserStore')
+        && nativeStorageReferences($adminUserStore) === [],
+    'Предметный контракт учётной записи администратора зависит от нативного хранилища.',
+);
+$adminUserRepository = file_get_contents($root . '/core/AdminUserRepository.php');
+check(
+    is_string($adminUserRepository)
+        && str_contains($adminUserRepository, 'implements AdminUserStore')
+        && str_contains($adminUserRepository, 'DatabaseManager')
+        && str_contains($adminUserRepository, 'PDO'),
+    'SQL-адаптер учётных записей не реализует предметный контракт.',
+);
+$adminAuthService = file_get_contents($root . '/app/services/AdminAuthService.php');
+check(
+    is_string($adminAuthService)
+        && str_contains($adminAuthService, 'AdminUserStore')
+        && !str_contains($adminAuthService, 'DatabaseManager')
+        && nativeStorageReferences($adminAuthService) === [],
+    'Сервис административной аутентификации зависит от нативного хранилища.',
+);
+check(
+    preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $adminAuthService) !== 1
+        && preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $adminAuthService) !== 1,
+    'Сервис административной аутентификации содержит SQL или ручное управление транзакцией.',
+);
+
+$saints = $modules['saints'];$saints = $modules['saints'];
 $organizations = $modules['organizations'];
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationAccessService') === [], 'Публичный контракт ошибочно запрещён.');
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationRepository') !== [], 'Прямой доступ к чужому репозиторию ошибочно разрешён.');

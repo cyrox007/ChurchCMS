@@ -9,6 +9,11 @@ use ChurchCMS\Core\Migration;
 use ChurchCMS\Core\MigrationExecutor;
 use ChurchCMS\Core\MigrationRunner;
 use ChurchCMS\Core\ReversibleMigration;
+use ChurchCMS\Core\AdminUserStore;
+use ChurchCMS\Core\Config;
+use ChurchCMS\Core\Request;
+use ChurchCMS\Core\SessionSecurity;
+use ChurchCMS\App\Services\AdminAuthService;
 
 $root = dirname(__DIR__);
 require_once $root . '/core/DatabaseBackend.php';
@@ -19,6 +24,12 @@ require_once $root . '/core/ReversibleMigration.php';
 require_once $root . '/core/MigrationExecutor.php';
 require_once $root . '/core/StorageMigrations.php';
 require_once $root . '/core/MigrationRunner.php';
+require_once $root . '/core/Config.php';
+require_once $root . '/core/SessionSecurity.php';
+require_once $root . '/core/Csrf.php';
+require_once $root . '/core/Request.php';
+require_once $root . '/core/AdminUserStore.php';
+require_once $root . '/app/services/AdminAuthService.php';
 
 function verify(bool $condition, string $message): void
 {
@@ -37,7 +48,174 @@ function denied(callable $action, string $message): void
     throw new RuntimeException($message);
 }
 
-verify(array_map(static fn(DatabaseBackend $backend): string => $backend->value, DatabaseBackend::cases())
+$authSessionDirectory = sys_get_temp_dir() . '/churchcms-admin-auth-' . bin2hex(random_bytes(6));
+mkdir($authSessionDirectory, 0700, true);
+$previousSessionPath = session_save_path();
+session_save_path($authSessionDirectory);
+Config::load($root . '/config/app.php');
+SessionSecurity::configure();
+
+try {
+    $oldPassword = 'Auth-store-smoke-123';
+    $initialHash = password_hash(
+        $oldPassword,
+        PASSWORD_BCRYPT,
+        ['cost' => 4],
+    );
+
+    $memoryAdminUsers = new class($initialHash) implements AdminUserStore {
+        public array $user;
+        public ?string $lastLoginAt = null;
+
+        public function __construct(string $passwordHash)
+        {
+            $this->user = [
+                'id' => 1,
+                'public_id' => '40000000-0000-4000-8000-000000000099',
+                'username' => 'auth-smoke',
+                'password_hash' => $passwordHash,
+                'display_name' => 'Проверка хранилища учётных записей',
+                'email' => null,
+                'status' => 'active',
+                'auth_version' => 1,
+            ];
+        }
+
+        public function findByUsername(string $username): ?array
+        {
+            return $this->user['username'] === $username
+                ? $this->user
+                : null;
+        }
+
+        public function findById(int $id): ?array
+        {
+            if ((int) $this->user['id'] !== $id) {
+                return null;
+            }
+
+            $user = $this->user;
+            unset($user['password_hash']);
+
+            return $user;
+        }
+
+        public function findCredentials(int $id): ?array
+        {
+            if ((int) $this->user['id'] !== $id) {
+                return null;
+            }
+
+            return [
+                'password_hash' => $this->user['password_hash'],
+                'auth_version' => $this->user['auth_version'],
+            ];
+        }
+
+        public function updatePasswordHash(
+            int $id,
+            string $passwordHash,
+            string $updatedAt,
+        ): void {
+            $this->user['password_hash'] = $passwordHash;
+            $this->user['updated_at'] = $updatedAt;
+        }
+
+        public function recordLogin(int $id, string $timestamp): void
+        {
+            $this->lastLoginAt = $timestamp;
+            $this->user['last_login_at'] = $timestamp;
+            $this->user['updated_at'] = $timestamp;
+        }
+
+        public function updatePassword(
+            int $id,
+            string $passwordHash,
+            int $authVersion,
+            string $updatedAt,
+        ): void {
+            $this->user['password_hash'] = $passwordHash;
+            $this->user['auth_version'] = $authVersion;
+            $this->user['updated_at'] = $updatedAt;
+        }
+    };
+
+    $request = new Request();
+    $auth = new AdminAuthService($memoryAdminUsers);
+    $authenticated = $auth->authenticate(
+        $request,
+        'auth-smoke',
+        $oldPassword,
+    );
+
+    verify(
+        is_array($authenticated) && (int) $authenticated['id'] === 1,
+        'Подменное хранилище не позволило выполнить вход.',
+    );
+    verify(
+        $request->session('admin_authenticated', false) === true
+            && (int) $request->session('admin_auth_version', 0) === 1,
+        'Вход не создал прежние параметры административной сессии.',
+    );
+    verify(
+        $memoryAdminUsers->user['password_hash'] !== $initialHash
+            && password_verify($oldPassword, $memoryAdminUsers->user['password_hash']),
+        'Не обновлён устаревший хеш пароля.',
+    );
+    verify(
+        $memoryAdminUsers->lastLoginAt !== null,
+        'Не записано время успешного входа.',
+    );
+    verify(
+        $auth->authenticate($request, 'auth-smoke', 'wrong-password') === null,
+        'Неверный пароль принят.',
+    );
+
+    $memoryAdminUsers->user['status'] = 'inactive';
+    verify(
+        $auth->authenticate($request, 'auth-smoke', $oldPassword) === null,
+        'Неактивная учётная запись принята.',
+    );
+    $memoryAdminUsers->user['status'] = 'active';
+
+    verify($auth->current($request) !== null, 'Текущая административная сессия не распознана.');
+    $request->setSession('admin_auth_version', 2);
+    verify($auth->current($request) === null, 'Устаревшая версия сессии не отклонена.');
+    $request->setSession('admin_auth_version', 1);
+
+    $newPassword = 'Auth-store-smoke-456';
+    verify(
+        $auth->rotatePassword(
+            $request,
+            $oldPassword,
+            $newPassword,
+            $newPassword,
+        ) === 2,
+        'Смена пароля не увеличила версию авторизации.',
+    );
+    verify(
+        (int) $memoryAdminUsers->user['auth_version'] === 2
+            && password_verify($newPassword, $memoryAdminUsers->user['password_hash'])
+            && $auth->current($request) !== null,
+        'Новое значение пароля или версия сессии не сохранены.',
+    );
+
+    $auth->logout();
+    echo "Предметный контракт учётной записи администратора проверен на подменном хранилище." . PHP_EOL;
+} finally {
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_destroy();
+    }
+    foreach (glob($authSessionDirectory . '/*') ?: [] as $sessionFile) {
+        unlink($sessionFile);
+    }
+    rmdir($authSessionDirectory);
+    if (is_string($previousSessionPath)) {
+        session_save_path($previousSessionPath);
+    }
+}
+
+verify(array_map(static fn(DatabaseBackend $backend): string => $backend->value, DatabaseBackend::cases())verify(array_map(static fn(DatabaseBackend $backend): string => $backend->value, DatabaseBackend::cases())
     === ['pgsql', 'mysql', 'mariadb', 'mongodb', 'redis'], 'Каталог основных баз неполон.');
 verify(DatabaseBackend::PostgreSQL->defaultPort() === 5432, 'Неверный порт PostgreSQL.');
 verify(DatabaseBackend::MySQL->defaultPort() === 3306, 'Неверный порт MySQL.');
