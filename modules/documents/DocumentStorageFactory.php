@@ -9,7 +9,6 @@ use ChurchCMS\Core\StorageRuntime;
 use ChurchCMS\Modules\Organizations\FederationRemoteProjectionRepository;
 use ChurchCMS\Modules\Organizations\FederationRepository;
 use ChurchCMS\Modules\Organizations\OrganizationRepository;
-use PDO;
 
 /** Собирает предметные сценарии из действующих SQL-адаптеров модуля. */
 final class DocumentStorageFactory
@@ -21,13 +20,11 @@ final class DocumentStorageFactory
 
     public static function documentService(): DocumentService
     {
-        $pdo = self::connection();
-
         return new DocumentService(
-            new DocumentRepository($pdo),
-            new OrganizationRepository($pdo),
-            new DocumentCategoryRepository($pdo),
-            new DocumentPartnerTombstoneRepository($pdo),
+            DocumentRepository::fromDatabase(),
+            OrganizationRepository::fromDatabase(),
+            DocumentCategoryRepository::fromDatabase(),
+            DocumentPartnerTombstoneRepository::fromDatabase(),
             self::runtime(),
         );
     }
@@ -35,35 +32,26 @@ final class DocumentStorageFactory
     public static function categoryService(): DocumentCategoryService
     {
         return new DocumentCategoryService(
-            new DocumentCategoryRepository(self::connection()),
+            DocumentCategoryRepository::fromDatabase(),
             self::runtime(),
         );
     }
 
     public static function fileVersionService(): DocumentFileVersionService
     {
-        $pdo = self::connection();
-
         return new DocumentFileVersionService(
-            new DocumentRepository($pdo),
-            new DocumentFileVersionRepository($pdo),
+            DocumentRepository::fromDatabase(),
+            DocumentFileVersionRepository::fromDatabase(),
             self::runtime(),
         );
     }
 
     public static function federatedDocumentFeedService(): FederatedDocumentFeedService
     {
-        $pdo = self::connection();
-
         return new FederatedDocumentFeedService(
-            new DocumentRepository($pdo),
-            new FederationRepository($pdo),
-            new FederationRemoteProjectionRepository($pdo),
+            DocumentRepository::fromDatabase(),
+            FederationRepository::fromDatabase(),
+            FederationRemoteProjectionRepository::fromDatabase(),
         );
-    }
-
-    private static function connection(): PDO
-    {
-        return DatabaseManager::getInstance()->connection();
     }
 }
