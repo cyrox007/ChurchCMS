@@ -9,6 +9,7 @@ use ChurchCMS\App\Services\AdminShell;
 use ChurchCMS\Core\AuditLog;
 use ChurchCMS\Core\Request;
 use ChurchCMS\Core\Response;
+use ChurchCMS\Modules\Organizations\OrganizationUnit;
 use InvalidArgumentException;
 use Throwable;
 
@@ -136,28 +137,12 @@ final class DocumentsAdminController
 
         try {
             $publicId = DocumentStorageFactory::runtime()->atomic(
-                function () use ($request, $owner, $access, $userId): string {
-                    $publicId = DocumentService::fromDatabase()
-                        ->createDraftWithinAtomic(
-                            title: (string) $request->post('title', ''),
-                            ownerOrganizationPublicId: $owner->publicId,
-                            documentType: (string) $request->post('document_type', 'document'),
-                            documentNumber: self::nullable($request->post('document_number', null)),
-                            issuedOn: self::nullable($request->post('issued_on', null)),
-                            summary: (string) $request->post('summary', ''),
-                            categoryNames: DocumentCategoryService::fromInput(
-                                (string) $request->post('categories', ''),
-                            ),
-                        );
-
-                    $this->saveFile(
-                        $request,
-                        $publicId,
-                        $access->visibleOwnerPublicIds($userId, 'documents.create'),
-                    );
-
-                    return $publicId;
-                },
+                fn(): string => $this->createWithinAtomic(
+                    $request,
+                    $owner,
+                    $access,
+                    $userId,
+                ),
             );
 
             AuditLog::emit(
@@ -196,50 +181,12 @@ final class DocumentsAdminController
 
         try {
             DocumentStorageFactory::runtime()->atomic(
-                function () use ($request, $document, $access, $userId): void {
-                    $service = DocumentService::fromDatabase();
-                    $service->updateDetailsWithinAtomic(
-                        $document->publicId,
-                        (string) $request->post('title', ''),
-                        (string) $request->post('document_type', 'document'),
-                        self::nullable($request->post('document_number', null)),
-                        self::nullable($request->post('issued_on', null)),
-                        (string) $request->post('summary', ''),
-                        $document->siteKey,
-                        DocumentCategoryService::fromInput(
-                            (string) $request->post('categories', ''),
-                        ),
-                    );
-
-                    $owner = $access->assignableOwner(
-                        $userId,
-                        'documents.edit',
-                        (string) $request->post('owner_organization_public_id', ''),
-                        $document->siteKey,
-                    );
-                    if ($owner === null) {
-                        throw new InvalidArgumentException('Организация-владелец недоступна.');
-                    }
-
-                    if ($owner->publicId !== $document->ownerOrganizationPublicId) {
-                        $service->assignOrganizationOwner(
-                            $document->publicId,
-                            $owner->publicId,
-                            $document->siteKey,
-                        );
-                    }
-
-                    $this->saveFile(
-                        $request,
-                        $document->publicId,
-                        $access->visibleOwnerPublicIds(
-                            $userId,
-                            'documents.edit',
-                            $document->siteKey,
-                        ),
-                        $document->siteKey,
-                    );
-                },
+                fn() => $this->updateWithinAtomic(
+                    $request,
+                    $document,
+                    $access,
+                    $userId,
+                ),
             );
 
             AuditLog::emit(
@@ -260,6 +207,85 @@ final class DocumentsAdminController
     }
 
 
+
+    private function createWithinAtomic(
+        Request $request,
+        OrganizationUnit $owner,
+        DocumentOrganizationAccessService $access,
+        int $userId,
+    ): string {
+        $publicId = DocumentService::fromDatabase()->createDraftWithinAtomic(
+            title: (string) $request->post('title', ''),
+            ownerOrganizationPublicId: $owner->publicId,
+            documentType: (string) $request->post('document_type', 'document'),
+            documentNumber: self::nullable($request->post('document_number', null)),
+            issuedOn: self::nullable($request->post('issued_on', null)),
+            summary: (string) $request->post('summary', ''),
+            categoryNames: DocumentCategoryService::fromInput(
+                (string) $request->post('categories', ''),
+            ),
+        );
+
+        $this->saveFile(
+            $request,
+            $publicId,
+            $access->visibleOwnerPublicIds($userId, 'documents.create'),
+        );
+
+        return $publicId;
+    }
+
+    private function updateWithinAtomic(
+        Request $request,
+        DocumentRecord $document,
+        DocumentOrganizationAccessService $access,
+        int $userId,
+    ): void {
+        $service = DocumentService::fromDatabase();
+        $service->updateDetailsWithinAtomic(
+            $document->publicId,
+            (string) $request->post('title', ''),
+            (string) $request->post('document_type', 'document'),
+            self::nullable($request->post('document_number', null)),
+            self::nullable($request->post('issued_on', null)),
+            (string) $request->post('summary', ''),
+            $document->siteKey,
+            DocumentCategoryService::fromInput(
+                (string) $request->post('categories', ''),
+            ),
+        );
+
+        $owner = $access->assignableOwner(
+            $userId,
+            'documents.edit',
+            (string) $request->post('owner_organization_public_id', ''),
+            $document->siteKey,
+        );
+        if ($owner === null) {
+            throw new InvalidArgumentException(
+                'Организация-владелец недоступна.'
+            );
+        }
+
+        if ($owner->publicId !== $document->ownerOrganizationPublicId) {
+            $service->assignOrganizationOwner(
+                $document->publicId,
+                $owner->publicId,
+                $document->siteKey,
+            );
+        }
+
+        $this->saveFile(
+            $request,
+            $document->publicId,
+            $access->visibleOwnerPublicIds(
+                $userId,
+                'documents.edit',
+                $document->siteKey,
+            ),
+            $document->siteKey,
+        );
+    }
 
     public function publish(
         Request $request,
