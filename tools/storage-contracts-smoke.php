@@ -215,7 +215,7 @@ try {
     }
 }
 
-verify(array_map(static fn(DatabaseBackend $backend): string => $backend->value, DatabaseBackend::cases())verify(array_map(static fn(DatabaseBackend $backend): string => $backend->value, DatabaseBackend::cases())
+verify(array_map(static fn(DatabaseBackend $backend): string => $backend->value, DatabaseBackend::cases())
     === ['pgsql', 'mysql', 'mariadb', 'mongodb', 'redis'], 'Каталог основных баз неполон.');
 verify(DatabaseBackend::PostgreSQL->defaultPort() === 5432, 'Неверный порт PostgreSQL.');
 verify(DatabaseBackend::MySQL->defaultPort() === 3306, 'Неверный порт MySQL.');
