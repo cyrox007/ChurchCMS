@@ -141,7 +141,7 @@ echo "Каталог СУБД, параметры, привязка, часы UT
 
 
 
- // Проверяем, что общий жизненный цикл работает с миграциями без PDO и SQL.
+// Проверяем, что общий жизненный цикл работает с миграциями без PDO и SQL.
 foreach ([
     $root . '/core/Migration.php',
     $root . '/core/ReversibleMigration.php',
@@ -177,7 +177,7 @@ try {
 
 declare(strict_types=1);
 
-return new class implements \\ChurchCMS\\Core\\Migration {
+return new class implements \ChurchCMS\Core\Migration {
     public function id(): string
     {
         return '20990101_000000_document_fixture';
@@ -192,7 +192,7 @@ PHP,
 
 declare(strict_types=1);
 
-return new class implements \\ChurchCMS\\Core\\ReversibleMigration {
+return new class implements \ChurchCMS\Core\ReversibleMigration {
     public function id(): string
     {
         return '20990101_000001_document_reversible_fixture';
@@ -302,7 +302,7 @@ PHP,
 }
 echo "Нейтральный жизненный цикл миграций проверен без подключения к БД." . PHP_EOL;
 
-if (in_array('--sql', $argv, true)) {if (in_array('--sql', $argv, true)) {
+if (in_array('--sql', $argv, true)) {
     require $root . '/core.php';
     $manager = DatabaseManager::getInstance();
     $backend = $manager->backend();
