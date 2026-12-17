@@ -274,6 +274,44 @@ foreach ([
     );
 }
 
+
+$publicationStore = file_get_contents($root . '/modules/publications/PublicationStore.php');
+check(
+    is_string($publicationStore) && str_contains($publicationStore, 'interface PublicationStore'),
+    'Не найден предметный контракт публикаций.',
+);
+$publicationTaxonomyStore = file_get_contents($root . '/modules/publications/PublicationTaxonomyStore.php');
+check(
+    is_string($publicationTaxonomyStore) && str_contains($publicationTaxonomyStore, 'interface PublicationTaxonomyStore'),
+    'Не найден предметный контракт категорий и тегов публикаций.',
+);
+$publicationRepository = file_get_contents($root . '/modules/publications/PublicationRepository.php');
+check(
+    is_string($publicationRepository) && str_contains($publicationRepository, 'implements PublicationStore'),
+    'SQL-адаптер публикаций не реализует предметный контракт.',
+);
+$publicationTaxonomyRepository = file_get_contents($root . '/modules/publications/PublicationTaxonomyRepository.php');
+check(
+    is_string($publicationTaxonomyRepository) && str_contains($publicationTaxonomyRepository, 'implements PublicationTaxonomyStore'),
+    'SQL-адаптер категорий и тегов не реализует предметный контракт.',
+);
+foreach ([
+    $root . '/modules/publications/PublicationService.php',
+    $root . '/modules/publications/PublicationTaxonomyService.php',
+] as $path) {
+    $source = file_get_contents($path);
+    check(is_string($source), 'Не прочитан сценарий публикаций: ' . basename($path));
+    check(nativeStorageReferences($source) === [], 'Сценарий публикаций зависит от нативного клиента: ' . basename($path));
+    check(
+        preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $source) !== 1,
+        'Сценарий публикаций содержит SQL или ручное управление транзакцией: ' . basename($path),
+    );
+    check(
+        preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $source) !== 1,
+        'Сценарий публикаций содержит SQL-команду: ' . basename($path),
+    );
+}
+
 $saints = $modules['saints'];
 $organizations = $modules['organizations'];
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationAccessService') === [], 'Публичный контракт ошибочно запрещён.');
