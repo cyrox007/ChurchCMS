@@ -215,7 +215,7 @@ final class PublicationService
                 );
             }
 
-            (new PublicationRevisionService($this->pdo))
+            PublicationRevisionService::fromDatabase()
                 ->capture($currentPublication);
 
             $publicationId = $currentPublication->id;
