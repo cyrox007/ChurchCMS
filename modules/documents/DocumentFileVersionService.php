@@ -99,8 +99,6 @@ final class DocumentFileVersionService
     }
 
     private function assertDocumentMedia(
-
-    private function assertDocumentMedia(
         string $mediaPublicId,
         string $siteKey,
     ): void {
