@@ -6,5 +6,9 @@
   "capabilities": [
     "publications.read",
     "syndication.publications"
+  ],
+  "exports": [
+    "ChurchCMS\\Modules\\Publications\\PublicationStore",
+    "ChurchCMS\\Modules\\Publications\\PublicationsCapability"
   ]
 }

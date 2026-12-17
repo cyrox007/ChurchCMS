@@ -342,6 +342,50 @@ check(
     'Сценарий публичного поиска самостоятельно создаёт SQL-адаптер.',
 );
 
+check(
+    str_contains($publicationStore, 'findByPublicIdAnySite')
+        && str_contains($publicationRepository, 'function findByPublicIdAnySite'),
+    'Контракт публикаций не предоставляет поиск по глобальному public_id.',
+);
+
+$webhookEndpointStore = file_get_contents($root . '/modules/distribution_webhooks/DistributionWebhookEndpointStore.php');
+check(is_string($webhookEndpointStore) && str_contains($webhookEndpointStore, 'interface DistributionWebhookEndpointStore'), 'Не найден контракт адресатов исходящих webhooks.');
+$webhookDeliveryStore = file_get_contents($root . '/modules/distribution_webhooks/DistributionWebhookDeliveryStore.php');
+check(is_string($webhookDeliveryStore) && str_contains($webhookDeliveryStore, 'interface DistributionWebhookDeliveryStore'), 'Не найден контракт очереди исходящих webhooks.');
+
+$webhookEndpointRepository = file_get_contents($root . '/modules/distribution_webhooks/DistributionWebhookEndpointRepository.php');
+check(is_string($webhookEndpointRepository) && str_contains($webhookEndpointRepository, 'implements DistributionWebhookEndpointStore'), 'SQL-адаптер адресатов не реализует предметный контракт.');
+$webhookDeliveryRepository = file_get_contents($root . '/modules/distribution_webhooks/DistributionWebhookDeliveryRepository.php');
+check(is_string($webhookDeliveryRepository) && str_contains($webhookDeliveryRepository, 'implements DistributionWebhookDeliveryStore'), 'SQL-адаптер очереди не реализует предметный контракт.');
+
+$webhookScenarios = [
+    'DistributionWebhookService.php' => ['DistributionWebhookEndpointStore', 'DistributionWebhookDeliveryStore'],
+    'DistributionWebhookWorker.php' => ['DistributionWebhookDeliveryStore'],
+    'DistributionWebhookAdminController.php' => ['DistributionWebhookEndpointStore', 'DistributionWebhookDeliveryStore'],
+    'LazyDistributionWebhookListener.php' => ['PublicationStore'],
+];
+foreach ($webhookScenarios as $file => $contracts) {
+    $source = file_get_contents($root . '/modules/distribution_webhooks/' . $file);
+    check(is_string($source), 'Не прочитан сценарий исходящих webhooks: ' . $file);
+    foreach ($contracts as $contract) {
+        check(str_contains($source, $contract), 'Сценарий не использует предметный контракт ' . $contract . ': ' . $file);
+    }
+    check(nativeStorageReferences($source) === [], 'Сценарий исходящих webhooks зависит от нативного клиента: ' . $file);
+    check(!str_contains($source, 'DatabaseManager'), 'Сценарий исходящих webhooks напрямую открывает БД: ' . $file);
+    check(
+        preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $source) !== 1,
+        'Сценарий исходящих webhooks содержит SQL или ручное управление транзакцией: ' . $file,
+    );
+    check(
+        preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $source) !== 1,
+        'Сценарий исходящих webhooks содержит SQL-команду: ' . $file,
+    );
+    check(
+        preg_match('/\bnew\s+DistributionWebhook(?:Endpoint|Delivery)Repository\s*\(/i', $source) !== 1,
+        'Сценарий исходящих webhooks самостоятельно создаёт SQL-адаптер: ' . $file,
+    );
+}
+
 $saints = $modules['saints'];
 $organizations = $modules['organizations'];
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationAccessService') === [], 'Публичный контракт ошибочно запрещён.');

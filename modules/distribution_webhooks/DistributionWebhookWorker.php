@@ -13,7 +13,7 @@ final class DistributionWebhookWorker
     private const RETRY_DELAYS = [60, 300, 1800, 7200, 21600];
 
     public function __construct(
-        private readonly DistributionWebhookDeliveryRepository $deliveries,
+        private readonly DistributionWebhookDeliveryStore $deliveries,
         private readonly DistributionWebhookTransport $transport,
     ) {
     }

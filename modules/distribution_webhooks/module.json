@@ -5,5 +5,8 @@
   "runtime": "runtime.php",
   "capabilities": [
     "distribution.webhooks"
+  ],
+  "dependencies": [
+    "publications"
   ]
 }
