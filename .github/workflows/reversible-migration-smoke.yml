@@ -62,6 +62,7 @@ jobs:
       - name: Настроить тестовую БД
         run: |
           set -euo pipefail
+          mkdir -p storage/cache storage/logs storage/sessions storage/rate-limits storage/uploads
           cat > config/local.php <<'PHP'
           <?php
 
