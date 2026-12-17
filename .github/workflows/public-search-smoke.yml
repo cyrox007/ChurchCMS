@@ -11,17 +11,20 @@ on:
       - 'modules/education_programs/**'
       - 'modules/organizations/**'
       - 'tools/public-search-smoke.php'
+      - 'tools/module-architecture-audit.php'
       - '.github/workflows/public-search-smoke.yml'
   pull_request:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'modules/search/**'
       - 'modules/documents/**'
       - 'modules/education_programs/**'
       - 'modules/organizations/**'
       - 'tools/public-search-smoke.php'
+      - 'tools/module-architecture-audit.php'
       - '.github/workflows/public-search-smoke.yml'
 
 permissions:
@@ -50,10 +53,10 @@ jobs:
       - name: Получить исходный код
         uses: actions/checkout@v4
 
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.6'
           extensions: pdo, pdo_pgsql, mbstring
           coverage: none
 
@@ -63,6 +66,7 @@ jobs:
           set -euo pipefail
           find modules/search -type f -name '*.php' -print0 | xargs -0 -n1 php -l
           php -l tools/public-search-smoke.php
+          php -l tools/module-architecture-audit.php
           php bin/migrate.php validate
 
       - name: Подготовить тестовую установку
@@ -96,3 +100,6 @@ jobs:
 
       - name: Проверить публичный поиск
         run: php tools/public-search-smoke.php
+
+      - name: Проверить архитектурные границы хранилища
+        run: php tools/module-architecture-audit.php

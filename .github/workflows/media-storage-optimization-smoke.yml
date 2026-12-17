@@ -37,10 +37,10 @@ jobs:
       - name: Получить исходный код
         uses: actions/checkout@v4
 
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.6'
           extensions: pdo, pdo_pgsql, mbstring, fileinfo, gd, curl
           coverage: none
 
@@ -63,6 +63,7 @@ jobs:
       - name: Подготовить тестовую установку
         run: |
           set -euo pipefail
+          mkdir -p storage/cache storage/logs storage/sessions storage/rate-limits storage/uploads
           MEDIA_DIR="$(mktemp -d)/churchcms-media"
           mkdir -p "$MEDIA_DIR"
           cat > config/local.php <<PHP

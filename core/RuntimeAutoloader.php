@@ -14,6 +14,8 @@ final class RuntimeAutoloader
         'ChurchCMS\\App\\Middlewares\\' => 'app/middlewares',
         'ChurchCMS\\App\\Models\\' => 'app/models',
         'ChurchCMS\\App\\Services\\' => 'app/services',
+        'ChurchCMS\\Modules\\Saints\\' => 'modules/saints',
+        'ChurchCMS\\Modules\\Ministries\\' => 'modules/ministries',
     ];
 
     private static bool $registered = false;
@@ -48,9 +50,14 @@ final class RuntimeAutoloader
                     return;
                 }
 
-                $prefixPath = rtrim($resolvedRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
-                if (!str_starts_with($resolved, $prefixPath)) {
-                    throw new RuntimeException('Autoload path escaped application root.');
+                $directoryRoot = realpath($resolvedRoot . DIRECTORY_SEPARATOR . $directory);
+                if ($directoryRoot === false) {
+                    throw new RuntimeException('Каталог автозагрузки не найден.');
+                }
+                $prefixPath = rtrim($directoryRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+                $applicationPrefix = rtrim($resolvedRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+                if (!str_starts_with($prefixPath, $applicationPrefix) || !str_starts_with($resolved, $prefixPath)) {
+                    throw new RuntimeException('Путь автозагрузки выходит за границы разрешённого каталога.');
                 }
 
                 require_once $resolved;

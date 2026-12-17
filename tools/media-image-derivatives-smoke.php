@@ -73,14 +73,14 @@ $createPng = static function (
     );
 
     if (!imagepng($image, $path, 6)) {
-        imagedestroy($image);
+        unset($image);
 
         throw new RuntimeException(
             'Не удалось записать тестовое PNG.'
         );
     }
 
-    imagedestroy($image);
+    unset($image);
 };
 
 $largePath = $temporaryDirectory . '/large.png';

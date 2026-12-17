@@ -11,3 +11,4 @@ legacy/*.rar
 legacy/raw/
 /storage/rate-limits/*
 .osp/
+/storage/.database-backend

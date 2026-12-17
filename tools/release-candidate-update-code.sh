@@ -83,7 +83,7 @@ file_put_contents(
         "format" => "churchcms-update-v1",
         "from_version" => $from,
         "version" => $to,
-        "php_min" => "8.3",
+        "php_min" => "8.6",
         "files" => $files,
         "deleted_files" => [],
     ], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL,

@@ -158,7 +158,7 @@ final class MediaImageDerivativeService
             $height,
         );
         if (!$target instanceof \GdImage) {
-            imagedestroy($source);
+            unset($source);
 
             throw new RuntimeException(
                 'Не удалось создать производное изображение.'
@@ -216,8 +216,8 @@ final class MediaImageDerivativeService
                 }
             }
         } finally {
-            imagedestroy($source);
-            imagedestroy($target);
+            unset($source);
+            unset($target);
         }
 
         return $this->derivatives->save(

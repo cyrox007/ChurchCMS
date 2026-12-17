@@ -1,102 +1,57 @@
-# Installation
+# Установка ChurchCMS
 
-ChurchCMS fresh install is designed for non-technical site operators.
+## Порядок установки
 
-## Standard flow
+Распакуйте ChurchCMS в защищённый корень сайта, откройте /install.php, выполните четыре шага и войдите в /admin/login. Для текущих SQL-адаптеров не требуются Composer и командная строка.
 
-1. Upload/unpack ChurchCMS into the web directory.
-2. Open `/install.php`.
-3. Complete four short steps.
-4. Sign in at `/admin/login`.
+### 1. Проверка платформы
 
-No Composer or shell access is required for the normal fresh-install path.
+Минимальная версия PHP — 8.6.0. Мастер проверяет DOM, Fileinfo, mbstring, OpenSSL, криптографические функции и доступность служебных каталогов. Драйвер проверяется по выбранному типу базы на втором шаге; не требуется установка расширений остальных СУБД. PHP ниже 8.6 останавливается до загрузки конфигурации и работы с данными: CLI возвращает код 1, веб-сервер — HTTP 503.
 
-## Step 1 — automatic check
+### 2. Сайт и основная база
 
-The installer checks PHP 8.3+, PDO, a supported DB driver, DOM, fileinfo, crypto/password functions, writable configuration/storage paths and the ChurchCMS core.
+Укажите название сайта, один из профилей, адрес, тип базы, имя, пользователя и пароль. Сервер, порт и TLS находятся в дополнительных настройках. Порт по умолчанию зависит от выбранного типа; можно указать собственный.
 
-The operator sees plain green/red results rather than PHP diagnostics.
+| Тип | PHP-расширение | Порт | Состояние |
+|---|---|---:|---|
+| PostgreSQL | pdo_pgsql | 5432 | Существующий SQL-адаптер |
+| MySQL | pdo_mysql | 3306 | Существующий SQL-адаптер |
+| MariaDB | pdo_mysql | 3306 | Самостоятельный идентификатор и подключение #239 |
+| MongoDB | mongodb | 27017 | Адаптер в #240 |
+| Redis | redis | 6379 | Адаптер в #241 |
 
-## Step 2 — site + database
+Мастер показывает все пять типов. Нереализованные варианты и варианты без требуемого расширения недоступны; прямой POST тоже отклоняется. Установка одного расширения не делает отсутствующий адаптер работоспособным.
 
-The operator enters:
+Перед созданием конфигурации и миграциями проверяются выбранный тип, параметры соединения, версия сервера и состояние записи. Для существующей базы выполняется проверка прав чтением системных сведений; для PostgreSQL проверяются USAGE и CREATE в текущей схеме, для MySQL и MariaDB — прямые разрешения на операции с данными и структурой. Наследование сложных ролей и полная проверка топологии не заменяются предположением о наличии прав.
 
-- site name;
-- site profile;
-- site URL (pre-filled automatically);
-- PostgreSQL/MySQL;
-- database name/user/password.
+Для новых установок предварительный порог — PostgreSQL 16.0, MySQL 8.0 и MariaDB 10.11. Это политика предварительной проверки, не заявление о протестированности всех последующих версий. Отдельные сценарии CI используют PostgreSQL 16, MySQL 8.4 и MariaDB 10.11. Наличие сценария не означает успешный результат последнего запуска. Целевая топология — единственная доступная для записи основная база; реплики только для чтения отклоняются. Полный состав кластера эта проверка не доказывает.
 
-DB host/port are hidden under **Advanced settings**.
+Режим verify-full для PostgreSQL передаётся libpq. MySQL и MariaDB используют параметры PDO для обязательной проверки сертификата и контроль фактически согласованного шифра. Для MySQL/MariaDB необходим локальный CA-файл (tls_ca), DNS-имя или IP из сертификата; localhost при обязательном TLS отклоняется. Для PostgreSQL tls_ca необязателен при настроенном стандартном хранилище libpq. Режим disabled означает отсутствие обязательной проверки TLS со стороны ChurchCMS, сохраняет настройки драйвера и не гарантирует незашифрованное соединение. Для удалённых соединений используйте проверяемый TLS. Запрошенный, но ещё не реализованный режим не заменяется более слабым.
 
-If the target database does not exist, ChurchCMS attempts to create it. If the DB account cannot create databases, the message tells the operator to create an empty DB in the hosting panel.
+Если база отсутствует, существующий механизм автоматического создания сохранён: сначала проверяются сервер, отсутствие базы и полномочия; только затем создаётся пустая база и повторно проверяются её права. Если операция не разрешена, создайте пустую базу в панели хостинга. Ошибки подключения не должны приводить к переключению на другой тип базы.
 
-ChurchCMS then:
+После предварительной проверки мастер готовит служебные каталоги, атомарно записывает config/local.php с закрытыми правами и применяет миграции. Реквизиты не выводятся в сообщениях подключения.
 
-- prepares runtime storage;
-- writes `config/local.php` atomically;
-- runs all core/module migrations.
+### 3. Первый администратор
 
-## Step 3 — first administrator
+Создаётся первый superadmin; пароль сохраняется посредством password_hash(PASSWORD_DEFAULT). Операции создания пользователя и назначения роли выполняются внутри транзакции существующего SQL-адаптера.
 
-The installer creates the first `superadmin`.
+### 4. Завершение
 
-Password is stored only through PHP's `password_hash(PASSWORD_DEFAULT)`.
+После сохранения installation.completed = true установщик возвращает 404 при следующем запросе. Можно перейти на сайт или в административную панель.
 
-## Step 4 — finish
+## Привязка основной базы
 
-The screen provides two obvious actions:
+У новой установки выбранный тип сохраняется в installation.database_backend и отдельно в storage/.database-backend. Файл содержит только идентификатор типа, без реквизитов. Он не входит в исходный код и не является кэшем. Сохраняйте его при обновлении и очистке служебных файлов. Попытка изменить тип базы в config/local.php при существующей привязке прекращает подключение до работы с данными.
 
-- enter the admin panel;
-- open the public site.
+Для старой установки без привязки тип фиксируется при первом успешном подключении после обнаружения непустого журнала миграций. До этого сохраняется прежняя конфигурация: не меняйте её до обновления. Восстановление существующей копии сохраняет тип основной базы; перенос на другой движок — отдельная операция #242, не редактирование конфигурации. Не удаляйте привязку для обхода ограничения.
 
-The local configuration is marked `installation.completed = true`. Future requests to `install.php` return 404.
+## Диагностика
 
+/health проверяет платформу, признак завершённой установки, корректность секретного ключа, служебные каталоги, миграции и доступность основной базы. HTTP 200 означает готовность, HTTP 503 — неготовность. До завершения установки проверка не соединяется с базой. Ответ содержит только результаты и общие сведения, без DSN, паролей, путей или исключений.
 
-## Installation healthcheck
+## Прерывание установки и безопасность
 
-After setup, `/health` acts as the installation/readiness endpoint.
+До создания первого администратора установка остаётся незавершённой. При повторном запуске сохраняйте тип уже подготовленной базы. Используются CSRF-токен установщика, защищённые параметры сессии, запрет встраивания, подготовленные запросы, закрытая запись конфигурации и миграции структуры. Для пяти основных хранилищ действует принцип одной БД на установку; дополнительные кэши, очереди и сессии не являются вторым источником истины.
 
-It checks:
-
-- the configured PHP minimum (PHP 8.3+);
-- that installation is marked complete;
-- that the generated application secret is a valid 256-bit key;
-- writable runtime storage directories;
-- validity of all discoverable migration files;
-- database connectivity.
-
-A ready installation returns HTTP 200 with `status: ok`. An incomplete or unhealthy installation returns HTTP 503 with `status: not_ready`.
-
-The response exposes only boolean check results plus non-secret application metadata. It does not expose database credentials, DSNs, filesystem paths, exception text or stack traces. Before installation is marked complete, the healthcheck deliberately does not attempt a database connection.
-
-## Interrupted installation
-
-Before the first administrator is created, `installation.completed` remains false. This intentionally allows the installation wizard to be reopened after a browser/session interruption.
-
-## Safety
-
-- isolated installer session;
-- installer CSRF;
-- HttpOnly + SameSite cookie;
-- Secure cookie on HTTPS;
-- deny framing;
-- no stack traces;
-- no credential echoing;
-- strict DB name validation;
-- prepared SQL for application records;
-- atomic local config write;
-- migrations are the only schema installation path;
-- completed installer locks itself.
-
-## Site profiles
-
-The installer currently offers:
-
-- Small parish;
-- Parish / church;
-- Cathedral;
-- Theological school / seminary;
-- Mixed church + education.
-
-A later milestone will use the chosen profile to preselect the most useful modules and dashboard shortcuts.
+MongoDB, Redis и межбазовый перенос относятся к #240–242. MariaDB не подменяет MySQL: если ранее использовался MariaDB с идентификатором mysql, не меняйте конфигурацию вручную; нужен отдельный контролируемый перенос. Автоматический кэш — #243.

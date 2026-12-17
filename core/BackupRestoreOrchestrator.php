@@ -120,6 +120,9 @@ final class BackupRestoreOrchestrator
             'database.database' => '',
             'database.username' => '',
             'database.password' => '',
+            'database.tls' => 'disabled',
+            'database.tls_ca' => '',
+            'database.topology' => 'single-primary',
         ];
 
         foreach ($databaseKeys as $key => $default) {

@@ -8,7 +8,7 @@ use PDO;
 use RuntimeException;
 use Throwable;
 
-final class DatabaseRestoreManager
+final class DatabaseRestoreManager implements StorageRestore
 {
     private const BACKUP_ID_PATTERN = '/^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}$/D';
 
@@ -30,9 +30,10 @@ final class DatabaseRestoreManager
         $database = $this->databaseManifest($path);
 
         $pdo = $this->database->connection();
-        $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $backend = $this->database->backend();
+        $driver = $backend->sqlDriver();
 
-        if (($database['driver'] ?? null) !== $driver) {
+        if (($database['driver'] ?? null) !== $backend->value) {
             throw new RuntimeException('Драйвер базы данных резервной копии не совпадает с текущей установкой.');
         }
 
@@ -230,10 +231,11 @@ final class DatabaseRestoreManager
      */
     private function restoreMysql(PDO $pdo, string $backupPath, array $tables): int
     {
+        (new BackupManager($this->database, $this->root, $this->backupRoot))->assertTransactionalTables($pdo);
         $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
-        $pdo->beginTransaction();
 
         try {
+            $pdo->beginTransaction();
             foreach (array_keys($tables) as $table) {
                 $pdo->exec('DELETE FROM ' . $this->quoteIdentifier($table, 'mysql'));
             }
@@ -245,6 +247,9 @@ final class DatabaseRestoreManager
                 $tables,
                 array_keys($tables),
             );
+            // Включение FOREIGN_KEY_CHECKS не перепроверяет уже записанные строки.
+            $this->verifyMysqlForeignKeys($pdo);
+            $this->verifyRestoredRows($pdo, 'mysql', $tables);
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
@@ -258,6 +263,42 @@ final class DatabaseRestoreManager
 
         $this->syncMysqlAutoIncrement($pdo, $tables);
         return $rows;
+    }
+
+    private function verifyMysqlForeignKeys(PDO $pdo): void
+    {
+        $schema = (string) $pdo->query('SELECT DATABASE()')->fetchColumn();
+        $rows = $pdo->query('SELECT TABLE_NAME AS child_table, CONSTRAINT_NAME AS constraint_name,
+            COLUMN_NAME AS child_column, REFERENCED_TABLE_SCHEMA AS parent_schema,
+            REFERENCED_TABLE_NAME AS parent_table, REFERENCED_COLUMN_NAME AS parent_column
+            FROM information_schema.KEY_COLUMN_USAGE
+            WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL
+            ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION')->fetchAll();
+        $groups = [];
+        foreach ($rows as $row) {
+            if ($row['parent_schema'] !== $schema) {
+                throw new RuntimeException('Восстановление связей с другой базой запрещено.');
+            }
+            $groups[$row['child_table'] . "\0" . $row['constraint_name']][] = $row;
+        }
+        foreach ($groups as $columns) {
+            $child = $this->quoteIdentifier($columns[0]['child_table'], 'mysql');
+            $parent = $this->quoteIdentifier($columns[0]['parent_table'], 'mysql');
+            $present = [];
+            $match = [];
+            foreach ($columns as $column) {
+                $c = 'c.' . $this->quoteIdentifier($column['child_column'], 'mysql');
+                $p = 'p.' . $this->quoteIdentifier($column['parent_column'], 'mysql');
+                $present[] = $c . ' IS NOT NULL';
+                $match[] = $p . ' = ' . $c;
+            }
+            $sql = 'SELECT 1 FROM ' . $child . ' c WHERE ' . implode(' AND ', $present)
+                . ' AND NOT EXISTS (SELECT 1 FROM ' . $parent . ' p WHERE '
+                . implode(' AND ', $match) . ') LIMIT 1';
+            if ($pdo->query($sql)->fetchColumn() !== false) {
+                throw new RuntimeException('Восстановление нарушает внешние ключи таблицы ' . $columns[0]['child_table'] . '.');
+            }
+        }
     }
 
     /**

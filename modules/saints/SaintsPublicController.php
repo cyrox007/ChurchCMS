@@ -10,25 +10,31 @@ use ChurchCMS\Core\ThemeRenderer;
 
 final class SaintsPublicController
 {
+    public function __construct(
+        private readonly SaintCatalogService $catalog,
+        private readonly ThemeRenderer $theme,
+    ) {
+    }
+
     public function index(Request $request): never
     {
         Response::html(
-            ThemeRenderer::fromConfig()->render(
+            $this->theme->render(
                 'saints.index',
-                ['saints' => SaintCatalogService::fromDatabase()->index()],
+                ['saints' => $this->catalog->index()],
             ),
         );
     }
 
     public function show(Request $request, string $publicId): never
     {
-        $saint = SaintCatalogService::fromDatabase()->detail($publicId);
+        $saint = $this->catalog->detail($publicId);
         if ($saint === null) {
             Response::text('404 Not Found', 404);
         }
 
         Response::html(
-            ThemeRenderer::fromConfig()->render(
+            $this->theme->render(
                 'saints.show',
                 ['saint' => $saint],
             ),

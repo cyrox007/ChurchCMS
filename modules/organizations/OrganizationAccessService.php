@@ -10,7 +10,7 @@ final class OrganizationAccessService
 {
     public function __construct(
         private readonly AuthorizationService $authorization,
-        private readonly OrganizationRepository $organizations,
+        private readonly OrganizationStore $organizations,
     ) {
     }
 
@@ -20,6 +20,12 @@ final class OrganizationAccessService
             AuthorizationService::fromDatabase(),
             OrganizationRepository::fromDatabase(),
         );
+    }
+
+    /** Публичное чтение объекта организации для других предметных модулей. */
+    public function findUnit(string $publicId, string $siteKey = 'default'): ?OrganizationUnit
+    {
+        return $this->organizations->findByPublicId(trim($publicId), $siteKey);
     }
 
     /**

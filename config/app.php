@@ -6,13 +6,15 @@ return [
     'app' => [
         'name' => 'ChurchCMS',
         'version' => '0.1.0-dev',
-        'php_min' => '8.3',
+        'php_min' => '8.6',
         'timezone' => 'Europe/Moscow',
         'locale' => 'ru',
         'url' => 'http://localhost',
         // В production подробности исключений не должны попадать в HTTP-ответ.
         'debug' => false,
     ],
+    // Отключаются только модули, которые явно поддерживают это в module.json.
+    'modules' => ['disabled' => []],
     'session' => [
         'name' => 'churchcms_session',
         'lifetime_seconds' => 28800,
@@ -70,6 +72,9 @@ return [
     ],
     'database' => [
         'driver' => 'pgsql',
+        // TLS по настройкам драйвера; verify-full требует проверяемого сертификата.
+        'tls' => 'disabled',
+        'topology' => 'single-primary',
         'host' => '127.0.0.1',
         'port' => 5432,
         'database' => 'churchcms',

@@ -10,7 +10,7 @@ Last updated: 2026-09-29
 
 Implemented:
 
-- PHP 8.3+ standalone runtime;
+- PHP 8.6+ standalone runtime;
 - no mandatory Composer/framework/npm dependency;
 - native autoloader;
 - router/request/response;
@@ -19,7 +19,7 @@ Implemented:
 - database-free migration CLI validation (`php bin/migrate.php validate`);
 - module manifests/runtime providers/capabilities;
 - theme manifests and inheritance;
-- PHP 8.3 lint + migration validation + theme validation CI;
+- PHP 8.6 lint + migration validation + theme validation CI;
 - PostgreSQL-backed runtime smoke verifies PDO connectivity, readiness and full migration application;
 - MySQL 8.4 smoke verifies DDL migrations without invalid outer transactions, idempotent rerun and installation readiness.
 

@@ -543,7 +543,7 @@ final class UpdateReleaseDownloader
                 );
                 $error = curl_error($ch);
             } finally {
-                curl_close($ch);
+                unset($ch);
             }
 
             if ($ok !== false && $status === 200) {

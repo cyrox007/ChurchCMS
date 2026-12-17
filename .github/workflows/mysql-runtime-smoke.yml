@@ -1,4 +1,4 @@
-name: Проверка MySQL runtime
+name: Проверка MySQL и MariaDB
 
 on:
   push:
@@ -6,6 +6,8 @@ on:
       - develop
       - main
     paths:
+      - 'core/DatabaseBackend.php'
+      - 'core/DatabaseManager.php'
       - 'core/MigrationRunner.php'
       - 'database/migrations/**'
       - 'modules/*/migrations/**'
@@ -98,11 +100,24 @@ permissions:
 
 jobs:
   mysql-runtime:
+    name: Проверка ${{ matrix.driver }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - driver: mysql
+            image: mysql:8.4
+            health: mysqladmin ping -h 127.0.0.1 -uroot -proot
+          - driver: mariadb
+            image: mariadb:10.11
+            health: healthcheck.sh --connect --innodb_initialized
+    env:
+      CHURCHCMS_TEST_SQL: ${{ matrix.driver }}
 
     services:
       mysql:
-        image: mysql:8.4
+        image: ${{ matrix.image }}
         env:
           MYSQL_DATABASE: churchcms
           MYSQL_USER: churchcms
@@ -111,7 +126,7 @@ jobs:
         ports:
           - 3306:3306
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-cmd="${{ matrix.health }}"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 10
@@ -120,11 +135,11 @@ jobs:
       - name: Получить исходный код
         uses: actions/checkout@v4
 
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
-          extensions: pdo, pdo_mysql
+          php-version: '8.6'
+          extensions: pdo, pdo_mysql, dom, mbstring, fileinfo
           coverage: none
 
       - name: Подготовить тестовую установку
@@ -145,7 +160,7 @@ jobs:
                   'secret_key' => base64_encode(str_repeat('y', 32)),
               ],
               'database' => [
-                  'driver' => 'mysql',
+                  'driver' => getenv('CHURCHCMS_TEST_SQL'),
                   'host' => '127.0.0.1',
                   'port' => 3306,
                   'database' => 'churchcms',
@@ -155,7 +170,7 @@ jobs:
           ];
           PHP
 
-      - name: Применить миграции MySQL
+      - name: Применить миграции выбранной СУБД
         run: php bin/migrate.php
 
       - name: Проверить повторный запуск миграций
@@ -165,7 +180,7 @@ jobs:
           output="$(php bin/migrate.php)"
           test "$output" = "No pending migrations."
 
-      - name: Проверить MySQL runtime и полный набор миграций
+      - name: Проверить выбранную СУБД и полный набор миграций
         shell: bash
         run: |
           php -r '
@@ -173,7 +188,8 @@ jobs:
           $database = \ChurchCMS\Core\DatabaseManager::getInstance();
           $pdo = $database->connection();
 
-          if ((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== "mysql") {
+          if ($database->backend()->value !== getenv("CHURCHCMS_TEST_SQL")
+              || (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== "mysql") {
               fwrite(STDERR, "Unexpected database driver.\n");
               exit(1);
           }
@@ -249,7 +265,12 @@ jobs:
           echo "MySQL runtime smoke OK\n";
           '
 
-      - name: Проверить tombstone partner-публикаций в MySQL
+      - name: Проверить эталонные предметные сценарии и конкурентность
+        run: |
+          php tools/saints-smoke.php
+          php tools/ministries-smoke.php
+
+      - name: Проверить tombstone partner-публикаций в SQL
         run: php tools/publication-partner-tombstone-smoke.php
 
       - name: Проверить federation remote projections в MySQL

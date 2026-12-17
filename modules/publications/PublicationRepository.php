@@ -6,10 +6,12 @@ namespace ChurchCMS\Modules\Publications;
 
 use ChurchCMS\Core\DatabaseManager;
 use DateTimeImmutable;
+use InvalidArgumentException;
 use PDO;
+use PDOException;
 use RuntimeException;
 
-final class PublicationRepository
+final class PublicationRepository implements PublicationStore
 {
     public function __construct(private readonly PDO $pdo)
     {
@@ -18,6 +20,354 @@ final class PublicationRepository
     public static function fromDatabase(): self
     {
         return new self(DatabaseManager::getInstance()->connection());
+    }
+
+
+    /**
+     * @param array{
+     *     publicId:string,siteKey:string,ownerOrganizationPublicId:?string,
+     *     type:string,status:string,slug:string,title:string,excerpt:string,
+     *     bodyHtml:string,authorName:?string,syndicationTargets:list<string>,
+     *     commentsEnabled:bool,createdAt:string,updatedAt:string
+     * } $data
+     */
+    public function create(array $data): int
+    {
+        $statement = $this->pdo->prepare(
+            'INSERT INTO publications (
+                public_id, site_key, owner_organization_public_id,
+                type, status, slug, title, excerpt, body_html,
+                author_name, published_at, created_at, updated_at, syndication_targets,
+                syndication_title, syndication_excerpt, comments_enabled
+             ) VALUES (
+                :public_id, :site_key, :owner_organization_public_id,
+                :type, :status, :slug, :title, :excerpt, :body_html,
+                :author_name, NULL, :created_at, :updated_at, :syndication_targets,
+                NULL, NULL, :comments_enabled
+             )'
+        );
+
+        try {
+            $statement->execute([
+                'public_id' => $data['publicId'],
+                'site_key' => $data['siteKey'],
+                'owner_organization_public_id' => $data['ownerOrganizationPublicId'],
+                'type' => $data['type'],
+                'status' => $data['status'],
+                'slug' => $data['slug'],
+                'title' => $data['title'],
+                'excerpt' => $data['excerpt'],
+                'body_html' => $data['bodyHtml'],
+                'author_name' => $data['authorName'],
+                'created_at' => $data['createdAt'],
+                'updated_at' => $data['updatedAt'],
+                'syndication_targets' => json_encode(
+                    $data['syndicationTargets'],
+                    JSON_THROW_ON_ERROR,
+                ),
+                'comments_enabled' => $data['commentsEnabled'] ? 1 : 0,
+            ]);
+        } catch (PDOException $error) {
+            if (self::isUniqueViolation($error)) {
+                throw new InvalidArgumentException(
+                    'Адрес публикации уже используется.',
+                    0,
+                    $error,
+                );
+            }
+
+            throw $error;
+        }
+
+        $idStatement = $this->pdo->prepare(
+            'SELECT id FROM publications
+             WHERE public_id = :public_id
+               AND site_key = :site_key
+             LIMIT 1'
+        );
+        $idStatement->execute([
+            'public_id' => $data['publicId'],
+            'site_key' => $data['siteKey'],
+        ]);
+        $id = $idStatement->fetchColumn();
+
+        if ($id === false || (int) $id <= 0) {
+            throw new RuntimeException(
+                'Созданную публикацию не удалось перечитать.'
+            );
+        }
+
+        return (int) $id;
+    }
+
+    public function findForUpdateByPublicId(
+        string $publicId,
+        string $siteKey = 'default',
+    ): ?Publication {
+        return $this->findByPublicId(
+            $publicId,
+            $siteKey,
+            forUpdate: true,
+        );
+    }
+
+    /**
+     * @param array{
+     *     type:string,slug:string,title:string,excerpt:string,bodyHtml:string,
+     *     authorName:?string,syndicationTargets:list<string>,
+     *     commentsEnabled:bool,updatedAt:string,
+     *     ownerOrganizationPublicId?:string
+     * } $data
+     */
+    public function update(
+        Publication $publication,
+        array $data,
+    ): void {
+        $ownerAssignment = array_key_exists(
+            'ownerOrganizationPublicId',
+            $data,
+        )
+            ? 'owner_organization_public_id = :owner_organization_public_id,'
+            : '';
+
+        $statement = $this->pdo->prepare(
+            'UPDATE publications
+             SET type = :type,
+                 slug = :slug,
+                 title = :title,
+                 excerpt = :excerpt,
+                 body_html = :body_html,
+                 author_name = :author_name,
+                 ' . $ownerAssignment . '
+                 syndication_targets = :syndication_targets,
+                 comments_enabled = :comments_enabled,
+                 updated_at = :updated_at
+             WHERE id = :id'
+        );
+        $parameters = [
+            'type' => $data['type'],
+            'slug' => $data['slug'],
+            'title' => $data['title'],
+            'excerpt' => $data['excerpt'],
+            'body_html' => $data['bodyHtml'],
+            'author_name' => $data['authorName'],
+            'syndication_targets' => json_encode(
+                $data['syndicationTargets'],
+                JSON_THROW_ON_ERROR,
+            ),
+            'comments_enabled' => $data['commentsEnabled'] ? 1 : 0,
+            'updated_at' => $data['updatedAt'],
+            'id' => $publication->id,
+        ];
+
+        if (array_key_exists('ownerOrganizationPublicId', $data)) {
+            $parameters['owner_organization_public_id'] =
+                $data['ownerOrganizationPublicId'];
+        }
+
+        try {
+            $statement->execute($parameters);
+        } catch (PDOException $error) {
+            if (self::isUniqueViolation($error)) {
+                throw new InvalidArgumentException(
+                    'Адрес публикации уже используется.',
+                    0,
+                    $error,
+                );
+            }
+
+            throw $error;
+        }
+    }
+
+    public function schedule(
+        string $publicId,
+        string $scheduledAt,
+        string $updatedAt,
+    ): void {
+        $statusStatement = $this->pdo->prepare(
+            'SELECT status FROM publications
+             WHERE public_id = :public_id
+             LIMIT 1'
+        );
+        $statusStatement->execute([
+            'public_id' => $publicId,
+        ]);
+        $currentStatus = $statusStatement->fetchColumn();
+
+        if ($currentStatus === false) {
+            throw new InvalidArgumentException(
+                'Публикация не найдена.'
+            );
+        }
+
+        if ((string) $currentStatus === PublicationStatus::Published->value) {
+            throw new InvalidArgumentException(
+                'Опубликованный материал сначала нужно снять с публикации.'
+            );
+        }
+
+        $statement = $this->pdo->prepare(
+            'UPDATE publications
+             SET status = :status,
+                 published_at = :published_at,
+                 updated_at = :updated_at
+             WHERE public_id = :public_id'
+        );
+        $statement->execute([
+            'status' => PublicationStatus::Scheduled->value,
+            'published_at' => $scheduledAt,
+            'updated_at' => $updatedAt,
+            'public_id' => $publicId,
+        ]);
+    }
+
+    public function unschedule(
+        string $publicId,
+        string $updatedAt,
+    ): void {
+        $statement = $this->pdo->prepare(
+            'UPDATE publications
+             SET status = :draft,
+                 published_at = NULL,
+                 updated_at = :updated_at
+             WHERE public_id = :public_id
+               AND status = :scheduled'
+        );
+        $statement->execute([
+            'draft' => PublicationStatus::Draft->value,
+            'scheduled' => PublicationStatus::Scheduled->value,
+            'updated_at' => $updatedAt,
+            'public_id' => $publicId,
+        ]);
+
+        if ($statement->rowCount() !== 1) {
+            throw new InvalidArgumentException(
+                'Запланированная публикация не найдена.'
+            );
+        }
+    }
+
+    public function publish(
+        string $publicId,
+        string $publishedAt,
+        string $updatedAt,
+    ): void {
+        $statement = $this->pdo->prepare(
+            'UPDATE publications
+             SET status = :status,
+                 published_at = :published_at,
+                 updated_at = :updated_at
+             WHERE public_id = :public_id'
+        );
+        $statement->execute([
+            'status' => PublicationStatus::Published->value,
+            'published_at' => $publishedAt,
+            'updated_at' => $updatedAt,
+            'public_id' => $publicId,
+        ]);
+    }
+
+    public function withdraw(
+        string $publicId,
+        string $siteKey,
+        string $updatedAt,
+        ?Publication $partnerVisiblePublication,
+    ): void {
+        $statement = $this->pdo->prepare(
+            'UPDATE publications
+             SET status = :status, updated_at = :updated_at
+             WHERE public_id = :public_id
+               AND site_key = :site_key'
+        );
+        $statement->execute([
+            'status' => PublicationStatus::Withdrawn->value,
+            'updated_at' => $updatedAt,
+            'public_id' => $publicId,
+            'site_key' => $siteKey,
+        ]);
+
+        if ($partnerVisiblePublication !== null) {
+            (new PublicationPartnerTombstoneRepository($this->pdo))
+                ->record(
+                    $partnerVisiblePublication,
+                    withdrawnAt: new DateTimeImmutable(
+                        $updatedAt . ' UTC',
+                    ),
+                );
+        }
+    }
+
+    /** @param list<string> $targets */
+    public function setSyndicationTargets(
+        string $publicId,
+        array $targets,
+        string $updatedAt,
+    ): void {
+        $statement = $this->pdo->prepare(
+            'UPDATE publications
+             SET syndication_targets = :targets, updated_at = :updated_at
+             WHERE public_id = :public_id'
+        );
+        $statement->execute([
+            'targets' => json_encode($targets, JSON_THROW_ON_ERROR),
+            'updated_at' => $updatedAt,
+            'public_id' => $publicId,
+        ]);
+    }
+
+    public function setCommentsEnabled(
+        string $publicId,
+        bool $enabled,
+        string $updatedAt,
+    ): void {
+        $statement = $this->pdo->prepare(
+            'UPDATE publications
+             SET comments_enabled = :comments_enabled, updated_at = :updated_at
+             WHERE public_id = :public_id'
+        );
+        $statement->execute([
+            'comments_enabled' => $enabled ? 1 : 0,
+            'updated_at' => $updatedAt,
+            'public_id' => $publicId,
+        ]);
+    }
+
+    public function assignOrganizationOwner(
+        string $publicId,
+        string $siteKey,
+        string $ownerPublicId,
+        string $updatedAt,
+    ): void {
+        $idStatement = $this->pdo->prepare(
+            'SELECT id FROM publications
+             WHERE public_id = :public_id
+               AND site_key = :site_key
+             LIMIT 1'
+        );
+        $idStatement->execute([
+            'public_id' => $publicId,
+            'site_key' => $siteKey,
+        ]);
+        $publicationId = $idStatement->fetchColumn();
+
+        if ($publicationId === false || (int) $publicationId <= 0) {
+            throw new InvalidArgumentException(
+                'Публикация не найдена.'
+            );
+        }
+
+        $statement = $this->pdo->prepare(
+            'UPDATE publications
+             SET owner_organization_public_id = :owner,
+                 updated_at = :updated_at
+             WHERE id = :id'
+        );
+        $statement->execute([
+            'owner' => $ownerPublicId,
+            'updated_at' => $updatedAt,
+            'id' => (int) $publicationId,
+        ]);
     }
 
     /**
@@ -107,13 +457,16 @@ final class PublicationRepository
         );
     }
 
-    public function findByPublicId(string $publicId, string $siteKey = 'default'): ?Publication
+    public function findByPublicId(string $publicId, string $siteKey = 'default', bool $forUpdate = false): ?Publication
     {
+        if ($forUpdate && !$this->pdo->inTransaction()) {
+            throw new \LogicException('Блокировка публикации требует активной транзакции.');
+        }
         $statement = $this->pdo->prepare(
             'SELECT * FROM publications
              WHERE site_key = :site_key
                AND public_id = :public_id
-             LIMIT 1'
+             LIMIT 1' . ($forUpdate ? ' FOR UPDATE' : '')
         );
         $statement->execute([
             'site_key' => $siteKey,
@@ -121,6 +474,17 @@ final class PublicationRepository
         ]);
 
         $row = $statement->fetch();
+        return is_array($row) ? $this->hydrate($row) : null;
+    }
+
+    public function findByPublicIdAnySite(string $publicId): ?Publication
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT * FROM publications WHERE public_id = :public_id LIMIT 1'
+        );
+        $statement->execute(['public_id' => $publicId]);
+        $row = $statement->fetch();
+
         return is_array($row) ? $this->hydrate($row) : null;
     }
 
@@ -427,6 +791,13 @@ final class PublicationRepository
                 . ')',
             $parameters,
         ];
+    }
+
+    private static function isUniqueViolation(PDOException $error): bool
+    {
+        $sqlState = (string) ($error->errorInfo[0] ?? $error->getCode());
+
+        return in_array($sqlState, ['23000', '23505'], true);
     }
 
     private function hydrate(array $row): Publication

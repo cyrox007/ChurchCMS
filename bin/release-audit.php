@@ -4,6 +4,8 @@
 declare(strict_types=1);
 
 $root = dirname(__DIR__);
+require_once $root . '/core/PlatformRequirements.php';
+\ChurchCMS\Core\PlatformRequirements::enforce();
 $failures = [];
 
 $record = static function (
@@ -61,13 +63,13 @@ $run = static function (
     ];
 };
 
-$phpVersionOk = version_compare(PHP_VERSION, '8.3.0', '>=');
+$phpVersionOk = \ChurchCMS\Core\PlatformRequirements::supported();
 $record(
     'Версия PHP',
     $phpVersionOk,
     $phpVersionOk
         ? PHP_VERSION
-        : 'Требуется PHP 8.3+, обнаружен ' . PHP_VERSION,
+        : 'Требуется PHP 8.6+, обнаружен ' . PHP_VERSION,
 );
 
 $requiredExtensions = [

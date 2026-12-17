@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace ChurchCMS\Modules\Ministries;
 
 use ChurchCMS\Core\DatabaseManager;
+use ChurchCMS\Core\ConcurrentModification;
+use ChurchCMS\Core\Clock;
 use PDO;
 
-final class MinistryRepository
+final class MinistryRepository implements MinistryStore
 {
     public function __construct(private readonly PDO $pdo)
     {
@@ -57,6 +59,28 @@ final class MinistryRepository
         return array_map(self::hydrate(...), $statement->fetchAll());
     }
 
+    public function publishedPage(string $siteKey = 'default', int $offset = 0, int $limit = 50): array
+    {
+        if ($offset < 0 || $offset > PHP_INT_MAX - 200 || $limit < 1 || $limit > 200) {
+            throw new \InvalidArgumentException('Некорректные границы страницы каталога.');
+        }
+        $statement = $this->pdo->prepare(
+            'SELECT * FROM ministries WHERE site_key = :site_key AND status = :status
+             ORDER BY sort_order ASC, title ASC, id ASC LIMIT :limit OFFSET :offset'
+        );
+        $statement->bindValue(':site_key', $siteKey);
+        $statement->bindValue(':status', 'published');
+        $statement->bindValue(':limit', $limit + 1, PDO::PARAM_INT);
+        $statement->bindValue(':offset', $offset, PDO::PARAM_INT);
+        $statement->execute();
+        $rows = $statement->fetchAll();
+        $hasMore = count($rows) > $limit;
+        return [
+            'items' => array_map(self::hydrate(...), array_slice($rows, 0, $limit)),
+            'next_offset' => $hasMore ? $offset + $limit : null,
+        ];
+    }
+
     public function find(string $publicId, string $siteKey = 'default'): ?MinistryRecord
     {
         $statement = $this->pdo->prepare(
@@ -88,8 +112,9 @@ final class MinistryRepository
         return (string) $data['public_id'];
     }
 
-    public function update(string $publicId, array $data, string $siteKey = 'default'): void
+    public function update(string $publicId, array $data, string $siteKey = 'default', ?int $expectedVersion = null): void
     {
+        $data['expected_version'] = $this->versionForWrite($publicId, $siteKey, $expectedVersion);
         $data['public_id'] = $publicId;
         $data['site_key'] = $siteKey;
         $statement = $this->pdo->prepare(
@@ -103,24 +128,41 @@ final class MinistryRepository
                 summary = :summary,
                 description_html = :description_html,
                 sort_order = :sort_order,
-                updated_at = :updated_at
-             WHERE site_key = :site_key AND public_id = :public_id'
+                updated_at = :updated_at,
+                edit_version = edit_version + 1
+             WHERE site_key = :site_key AND public_id = :public_id AND edit_version = :expected_version'
         );
         $statement->execute($data);
+        if ($statement->rowCount() !== 1) {
+            throw new ConcurrentModification();
+        }
     }
 
-    public function setStatus(string $publicId, string $status, string $siteKey = 'default'): void
+    public function setStatus(string $publicId, string $status, string $siteKey = 'default', ?int $expectedVersion = null, ?\DateTimeImmutable $changedAt = null): void
     {
         $statement = $this->pdo->prepare(
-            'UPDATE ministries SET status = :status, updated_at = :updated_at
-             WHERE site_key = :site_key AND public_id = :public_id'
+            'UPDATE ministries SET status = :status, updated_at = :updated_at, edit_version = edit_version + 1
+             WHERE site_key = :site_key AND public_id = :public_id AND edit_version = :expected_version'
         );
         $statement->execute([
             'status' => $status,
-            'updated_at' => gmdate('Y-m-d H:i:s'),
+            'expected_version' => $this->versionForWrite($publicId, $siteKey, $expectedVersion),
+            'updated_at' => ($changedAt ?? (new Clock())->now())->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
             'site_key' => $siteKey,
             'public_id' => $publicId,
         ]);
+        if ($statement->rowCount() !== 1) {
+            throw new ConcurrentModification();
+        }
+    }
+
+    private function versionForWrite(string $publicId, string $siteKey, ?int $expected): int
+    {
+        $version = $expected ?? $this->find($publicId, $siteKey)?->editVersion;
+        if ($version === null || $version < 1) {
+            throw new ConcurrentModification();
+        }
+        return $version;
     }
 
     private static function hydrate(array $row): MinistryRecord
@@ -141,6 +183,7 @@ final class MinistryRepository
             sortOrder: (int) ($row['sort_order'] ?? 0),
             createdAt: (string) $row['created_at'],
             updatedAt: (string) $row['updated_at'],
+            editVersion: (int) $row['edit_version'],
         );
     }
 

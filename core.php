@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/core/PlatformRequirements.php';
+\ChurchCMS\Core\PlatformRequirements::enforce();
+
 define('CHURCHCMS_ROOT', __DIR__);
 
 $autoloader = CHURCHCMS_ROOT . '/core/RuntimeAutoloader.php';

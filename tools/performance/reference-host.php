@@ -186,7 +186,7 @@ function detectWebServer(): string
 function detectPhpRuntime(): string
 {
     foreach ([
-        ['php-fpm8.3', '-v'],
+        ['php-fpm8.6', '-v'],
         ['php-fpm', '-v'],
     ] as $command) {
         $result = runCommand($command);

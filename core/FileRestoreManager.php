@@ -31,6 +31,9 @@ final class FileRestoreManager
     {
         $backupPath = $this->verifiedBackupPath($backupId);
         [$config, $uploads, $manifest] = $this->manifestFiles($backupPath);
+        // Перенос между основными СУБД выполняется отдельной процедурой (#242).
+        $backend = DatabaseBackend::select($manifest['database']['driver'] ?? null);
+        $backend->assertBoundTo($this->database->backend()->value);
 
         $token = bin2hex(random_bytes(6));
         $configCandidate = $this->prepareConfigCandidate(

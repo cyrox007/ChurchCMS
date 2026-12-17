@@ -6,7 +6,7 @@ namespace ChurchCMS\Modules\Saints;
 
 final class SaintCatalogService
 {
-    public function __construct(private readonly SaintRepository $repository)
+    public function __construct(private readonly SaintStore $repository)
     {
     }
 

@@ -9,8 +9,8 @@ use ChurchCMS\Core\DistributionEventListener;
 final class DistributionWebhookService implements DistributionEventListener
 {
     public function __construct(
-        private readonly DistributionWebhookEndpointRepository $endpoints,
-        private readonly DistributionWebhookDeliveryRepository $deliveries,
+        private readonly DistributionWebhookEndpointStore $endpoints,
+        private readonly DistributionWebhookDeliveryStore $deliveries,
         private readonly string $siteKey = 'default',
     ) {
     }

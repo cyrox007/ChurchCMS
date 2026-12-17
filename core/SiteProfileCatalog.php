@@ -55,6 +55,26 @@ final class SiteProfileCatalog
         ];
     }
 
+    public static function normalize(string $profile): string
+    {
+        $profile = strtolower(trim($profile));
+        return self::exists($profile) ? $profile : 'organization';
+    }
+
+    /** Короткие подписи административной оболочки для тех же профилей. */
+    public static function adminLabel(string $profile): string
+    {
+        $profile = self::normalize($profile);
+        return match ($profile) {
+            'parish' => 'Приход',
+            'cathedral' => 'Собор',
+            'education' => 'Учебное заведение',
+            'mixed' => 'Смешанный профиль',
+            'organization' => 'Организация',
+            default => self::label($profile) ?? 'Организация',
+        };
+    }
+
     public static function exists(string $profile): bool
     {
         return isset(self::all()[$profile]);

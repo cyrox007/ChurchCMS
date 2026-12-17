@@ -11,7 +11,7 @@ use PDO;
 use RuntimeException;
 use Throwable;
 
-final class BackupManager
+final class BackupManager implements StorageBackup
 {
     private const FORMAT = 'churchcms-backup-v1';
     private const BACKUP_ID_PATTERN = '/^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}$/D';
@@ -67,7 +67,7 @@ final class BackupManager
                 'format' => self::FORMAT,
                 'created_at' => gmdate(DATE_ATOM),
                 'app_version' => (string) Config::get('app.version', ''),
-                'php_min' => (string) Config::get('app.php_min', '8.3'),
+                'php_min' => (string) Config::get('app.php_min', PlatformRequirements::PHP_MIN),
                 'files' => $files,
                 'database' => $database,
                 'media' => $media,
@@ -330,12 +330,14 @@ final class BackupManager
         }
 
         $pdo = $this->database->connection();
-        $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $backend = $this->database->backend();
+        $driver = $backend->sqlDriver();
         if (!in_array($driver, ['pgsql', 'mysql'], true)) {
             throw new RuntimeException('Резервное копирование этой базы данных не поддерживается.');
         }
 
         if ($driver === 'mysql') {
+            $this->assertTransactionalTables($pdo);
             $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         }
         $pdo->beginTransaction();
@@ -375,7 +377,8 @@ final class BackupManager
             $pdo->commit();
 
             return [
-                'driver' => $driver,
+                'driver' => $backend->value,
+                'server_version' => (string) $pdo->getAttribute(PDO::ATTR_SERVER_VERSION),
                 'encoding' => 'base64-or-null',
                 'tables' => $tables,
             ];
@@ -384,6 +387,17 @@ final class BackupManager
                 $pdo->rollBack();
             }
             throw $e;
+        }
+    }
+
+    /** Снимок и откат данных MySQL/MariaDB требуют транзакционных таблиц. */
+    public function assertTransactionalTables(PDO $pdo): void
+    {
+        $unsafe = $pdo->query("SELECT table_name FROM information_schema.tables
+            WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'
+              AND (engine IS NULL OR UPPER(engine) <> 'INNODB') LIMIT 1")->fetchColumn();
+        if ($unsafe !== false) {
+            throw new RuntimeException('Резервирование и восстановление требуют транзакционных таблиц InnoDB.');
         }
     }
 

@@ -20,7 +20,7 @@ The product must not be tied to one institution or one visual design.
 
 ## Runtime constraints
 
-- PHP 8.3 minimum.
+- Минимальная версия PHP 8.6.
 - No mandatory external runtime dependencies.
 - No framework dependency.
 - No mandatory Composer/vendor tree.

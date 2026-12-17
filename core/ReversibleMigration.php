@@ -4,12 +4,11 @@ declare(strict_types=1);
 
 namespace ChurchCMS\Core;
 
-use PDO;
-
 /**
- * Миграция, которая явно описывает безопасный обратный переход схемы.
+ * Маркер миграции, для которой адаптер хранилища поддерживает безопасный откат.
+ *
+ * Сам способ отката определяется конкретным адаптером.
  */
 interface ReversibleMigration extends Migration
 {
-    public function down(PDO $pdo, string $driver): void;
 }

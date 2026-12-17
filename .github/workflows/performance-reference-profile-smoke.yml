@@ -25,10 +25,10 @@ jobs:
       - name: Получить исходный код
         uses: actions/checkout@v4
 
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.6'
           coverage: none
 
       - name: Проверить синтаксис
@@ -38,7 +38,7 @@ jobs:
         run: |
           php tools/performance/reference-host.php \
             --web-server='nginx test' \
-            --php-runtime='PHP-FPM 8.3 test' \
+            --php-runtime='PHP-FPM 8.6 test' \
             --database='PostgreSQL 16 test' \
             --storage='NVMe test' \
             --output=/tmp/churchcms-reference-host.json
@@ -72,7 +72,7 @@ jobs:
               exit(1);
           }
           if (($hardware["web_server"] ?? null) !== "nginx test"
-              || ($hardware["php"] ?? null) !== "PHP-FPM 8.3 test"
+              || ($hardware["php"] ?? null) !== "PHP-FPM 8.6 test"
               || ($hardware["database"] ?? null) !== "PostgreSQL 16 test"
               || ($hardware["storage"] ?? null) !== "NVMe test"
           ) {

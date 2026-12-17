@@ -56,10 +56,10 @@ jobs:
       - name: Получить исходный код
         uses: actions/checkout@v4
 
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.6'
           extensions: pdo, pdo_pgsql, openssl
           coverage: none
 
@@ -196,7 +196,7 @@ jobs:
                   "format" => "churchcms-update-v1",
                   "from_version" => "0.1.0-dev",
                   "version" => "999.1.0-ci",
-                  "php_min" => "8.3",
+                  "php_min" => "8.6",
                   "files" => $files,
                   "deleted_files" => [],
               ], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL
@@ -309,7 +309,7 @@ jobs:
                   "format" => "churchcms-update-v1",
                   "from_version" => "999.1.0-ci",
                   "version" => "999.1.1-ci",
-                  "php_min" => "8.3",
+                  "php_min" => "8.6",
                   "files" => $files,
                   "deleted_files" => [],
               ], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL
@@ -418,7 +418,7 @@ jobs:
                   "format" => "churchcms-update-v1",
                   "from_version" => "999.1.0-ci",
                   "version" => "999.1.2-ci",
-                  "php_min" => "8.3",
+                  "php_min" => "8.6",
                   "files" => $files,
                   "deleted_files" => [],
               ], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL

@@ -22,6 +22,7 @@ final readonly class MinistryRecord
         public int $sortOrder,
         public string $createdAt,
         public string $updatedAt,
+        public int $editVersion = 1,
     ) {
     }
 }

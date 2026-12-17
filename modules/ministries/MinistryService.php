@@ -4,27 +4,25 @@ declare(strict_types=1);
 
 namespace ChurchCMS\Modules\Ministries;
 
-use ChurchCMS\Core\DatabaseManager;
 use ChurchCMS\Core\HtmlSanitizer;
+use ChurchCMS\Core\Clock;
 use ChurchCMS\Core\Uuid;
-use ChurchCMS\Modules\Organizations\OrganizationRepository;
+use ChurchCMS\Modules\Organizations\OrganizationAccessService;
+use ChurchCMS\Modules\Organizations\OrganizationUnit;
 use InvalidArgumentException;
-use PDO;
 
 final class MinistryService
 {
-    private MinistryRepository $repository;
-    private OrganizationRepository $organizations;
-
-    public function __construct(PDO $pdo)
-    {
-        $this->repository = new MinistryRepository($pdo);
-        $this->organizations = new OrganizationRepository($pdo);
+    public function __construct(
+        private readonly MinistryStore $repository,
+        private readonly OrganizationAccessService $organizations,
+        private readonly Clock $clock = new Clock(),
+    ) {
     }
 
     public static function fromDatabase(): self
     {
-        return new self(DatabaseManager::getInstance()->connection());
+        return new self(MinistryRepository::fromDatabase(), OrganizationAccessService::fromDatabase());
     }
 
     public function createDraft(
@@ -41,7 +39,7 @@ final class MinistryService
     ): string {
         $siteKey = self::siteKey($siteKey);
         $owner = $this->organization($ownerOrganizationPublicId, $siteKey);
-        $now = gmdate('Y-m-d H:i:s');
+        $now = $this->clock->sqlTimestamp();
         $data = $this->normalized(
             $owner->publicId,
             $title,
@@ -76,9 +74,11 @@ final class MinistryService
         string $descriptionInput,
         int $sortOrder = 0,
         string $siteKey = 'default',
+        ?int $expectedVersion = null,
     ): void {
         $siteKey = self::siteKey($siteKey);
-        if ($this->repository->find($publicId, $siteKey) === null) {
+        $current = $this->repository->find($publicId, $siteKey);
+        if ($current === null) {
             throw new InvalidArgumentException('Служение не найдено.');
         }
         $owner = $this->organization($ownerOrganizationPublicId, $siteKey);
@@ -94,31 +94,32 @@ final class MinistryService
             $descriptionInput,
             $sortOrder,
         );
-        $data['updated_at'] = gmdate('Y-m-d H:i:s');
-        $this->repository->update($publicId, $data, $siteKey);
+        $data['updated_at'] = $this->clock->sqlTimestamp();
+        $this->repository->update($publicId, $data, $siteKey, $expectedVersion ?? $current->editVersion);
     }
 
-    public function publish(string $publicId, string $siteKey = 'default'): void
+    public function publish(string $publicId, string $siteKey = 'default', ?int $expectedVersion = null): void
     {
-        $this->setStatus($publicId, 'published', self::siteKey($siteKey));
+        $this->setStatus($publicId, 'published', self::siteKey($siteKey), $expectedVersion);
     }
 
-    public function unpublish(string $publicId, string $siteKey = 'default'): void
+    public function unpublish(string $publicId, string $siteKey = 'default', ?int $expectedVersion = null): void
     {
-        $this->setStatus($publicId, 'draft', self::siteKey($siteKey));
+        $this->setStatus($publicId, 'draft', self::siteKey($siteKey), $expectedVersion);
     }
 
-    private function setStatus(string $publicId, string $status, string $siteKey): void
+    private function setStatus(string $publicId, string $status, string $siteKey, ?int $expectedVersion): void
     {
-        if ($this->repository->find($publicId, $siteKey) === null) {
+        $current = $this->repository->find($publicId, $siteKey);
+        if ($current === null) {
             throw new InvalidArgumentException('Служение не найдено.');
         }
-        $this->repository->setStatus($publicId, $status, $siteKey);
+        $this->repository->setStatus($publicId, $status, $siteKey, $expectedVersion ?? $current->editVersion, $this->clock->now());
     }
 
-    private function organization(string $publicId, string $siteKey): object
+    private function organization(string $publicId, string $siteKey): OrganizationUnit
     {
-        $organization = $this->organizations->findByPublicId(trim($publicId), $siteKey);
+        $organization = $this->organizations->findUnit(trim($publicId), $siteKey);
         if ($organization === null || $organization->status !== 'active') {
             throw new InvalidArgumentException('Организация-владелец недоступна.');
         }

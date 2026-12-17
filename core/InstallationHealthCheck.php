@@ -31,9 +31,9 @@ final class InstallationHealthCheck
         $installed = Config::get('installation.completed', false) === true;
 
         $checks = [
-            'php' => version_compare(
+            'php' => PlatformRequirements::supported() && version_compare(
                 PHP_VERSION,
-                (string) Config::get('app.php_min', '8.3'),
+                (string) Config::get('app.php_min', PlatformRequirements::PHP_MIN),
                 '>='
             ),
             'installation' => $installed,
@@ -77,7 +77,7 @@ final class InstallationHealthCheck
     private function migrationsValid(): bool
     {
         try {
-            (new MigrationRunner($this->database, $this->root))->validate();
+            (new MigrationRunner(new SqlMigrationExecutor($this->database), $this->root))->validate();
             return true;
         } catch (Throwable) {
             return false;
@@ -87,7 +87,7 @@ final class InstallationHealthCheck
     private function databaseAvailable(): bool
     {
         try {
-            return $this->database->connection()->query('SELECT 1') !== false;
+            return $this->database->available();
         } catch (Throwable) {
             return false;
         }

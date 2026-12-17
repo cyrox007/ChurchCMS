@@ -8,27 +8,26 @@ use ChurchCMS\Core\DatabaseManager;
 use ChurchCMS\Core\HtmlSanitizer;
 use ChurchCMS\Core\SiteProfileCatalog;
 use ChurchCMS\Core\Slugger;
+use ChurchCMS\Core\StorageRuntime;
 use ChurchCMS\Core\Uuid;
 use InvalidArgumentException;
-use PDO;
-use PDOException;
 use Throwable;
 
 final class OrganizationService
 {
-    private OrganizationRepository $repository;
-
-    public function __construct(private readonly PDO $pdo)
-    {
-        $this->repository = new OrganizationRepository(
-            $pdo,
-        );
+    public function __construct(
+        private readonly OrganizationStore $repository,
+        private readonly StorageRuntime $storage,
+    ) {
     }
 
     public static function fromDatabase(): self
     {
+        $storage = DatabaseManager::getInstance();
+
         return new self(
-            DatabaseManager::getInstance()->connection(),
+            OrganizationRepository::fromDatabase(),
+            $storage,
         );
     }
 
@@ -43,85 +42,47 @@ final class OrganizationService
         }
 
         if (!SiteProfileCatalog::exists($profile)) {
-            throw new InvalidArgumentException(
-                'Неизвестный профиль сайта.'
-            );
+            throw new InvalidArgumentException('Неизвестный профиль сайта.');
         }
 
-        $type = SiteProfileCatalog::organizationType(
-            $profile,
-        );
+        $type = SiteProfileCatalog::organizationType($profile);
         if ($type === null) {
-            throw new InvalidArgumentException(
-                'Для профиля не определён тип организации.'
-            );
-        }
-
-        $ownsTransaction = !$this->pdo->inTransaction();
-        if ($ownsTransaction) {
-            $this->pdo->beginTransaction();
+            throw new InvalidArgumentException('Для профиля не определён тип организации.');
         }
 
         try {
-            $publicId = $this->create(
-                name: $name,
-                type: $type,
-                parentPublicId: null,
-                slug: '',
-                siteKey: $siteKey,
-            );
-            $root = $this->repository->findByPublicId(
-                $publicId,
-                $siteKey,
-            );
+            return $this->storage->atomic(function () use ($name, $profile, $type, $siteKey): OrganizationUnit {
+                $current = $this->repository->siteRoot($siteKey);
+                if ($current !== null) {
+                    return $current;
+                }
 
-            if ($root === null) {
-                throw new \RuntimeException(
-                    'Не удалось получить корневую организацию.'
+                $publicId = $this->create(
+                    name: $name,
+                    type: $type,
+                    parentPublicId: null,
+                    slug: '',
+                    siteKey: $siteKey,
                 );
-            }
+                $root = $this->repository->findByPublicId($publicId, $siteKey);
+                if ($root === null) {
+                    throw new \RuntimeException('Не удалось получить корневую организацию.');
+                }
 
-            $now = gmdate('Y-m-d H:i:s');
-            $statement = $this->pdo->prepare(
-                'INSERT INTO organization_site_roots (
-                    site_key,
-                    organization_id,
-                    profile,
-                    created_at,
-                    updated_at
-                 ) VALUES (
-                    :site_key,
-                    :organization_id,
-                    :profile,
-                    :created_at,
-                    :updated_at
-                 )'
-            );
-            $statement->execute([
-                'site_key' => $siteKey,
-                'organization_id' => $root->id,
-                'profile' => $profile,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
+                $this->repository->registerSiteRoot(
+                    $siteKey,
+                    $root->id,
+                    $profile,
+                    gmdate('Y-m-d H:i:s'),
+                );
 
-            if ($ownsTransaction) {
-                $this->pdo->commit();
-            }
-
-            return $root;
+                return $root;
+            });
         } catch (Throwable $error) {
-            if ($ownsTransaction && $this->pdo->inTransaction()) {
-                $this->pdo->rollBack();
-            }
-
-            $current = $this->repository->siteRoot(
-                $siteKey,
-            );
+            $current = $this->repository->siteRoot($siteKey);
             if ($current !== null) {
                 return $current;
             }
-
             throw $error;
         }
     }
@@ -218,72 +179,23 @@ final class OrganizationService
         $publicId = Uuid::v4();
         $now = gmdate('Y-m-d H:i:s');
 
-        $statement = $this->pdo->prepare(
-            'INSERT INTO organization_units (
-                public_id,
-                site_key,
-                parent_id,
-                unit_type,
-                status,
-                slug,
-                path,
-                name,
-                short_name,
-                legal_name,
-                description_html,
-                sort_order,
-                created_at,
-                updated_at
-             ) VALUES (
-                :public_id,
-                :site_key,
-                :parent_id,
-                :unit_type,
-                :status,
-                :slug,
-                :path,
-                :name,
-                :short_name,
-                :legal_name,
-                :description_html,
-                :sort_order,
-                :created_at,
-                :updated_at
-             )'
-        );
+        return $this->repository->create([
+            'publicId' => $publicId,
+            'siteKey' => $siteKey,
+            'parentId' => $parent?->id,
+            'type' => $type,
+            'status' => 'active',
+            'slug' => $slug,
+            'path' => $path,
+            'name' => $name,
+            'shortName' => $shortName,
+            'legalName' => $legalName,
+            'descriptionHtml' => HtmlSanitizer::fromEditorInput($descriptionInput),
+            'sortOrder' => $sortOrder,
+            'createdAt' => $now,
+            'updatedAt' => $now,
+        ]);
 
-        try {
-            $statement->execute([
-                'public_id' => $publicId,
-                'site_key' => $siteKey,
-                'parent_id' => $parent?->id,
-                'unit_type' => $type,
-                'status' => 'active',
-                'slug' => $slug,
-                'path' => $path,
-                'name' => $name,
-                'short_name' => $shortName,
-                'legal_name' => $legalName,
-                'description_html' => HtmlSanitizer::fromEditorInput(
-                    $descriptionInput,
-                ),
-                'sort_order' => $sortOrder,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
-        } catch (PDOException $error) {
-            if (self::isUniqueViolation($error)) {
-                throw new InvalidArgumentException(
-                    'Организация с таким адресом уже существует.',
-                    0,
-                    $error,
-                );
-            }
-
-            throw $error;
-        }
-
-        return $publicId;
     }
 
     public function update(
@@ -299,333 +211,134 @@ final class OrganizationService
         string $siteKey = 'default',
     ): void {
         self::assertUuid($publicId);
-
         $name = self::name($name);
         $type = self::type($type);
         $siteKey = self::siteKey($siteKey);
         $sortOrder = self::sortOrder($sortOrder);
-        $shortName = self::optionalName(
-            $shortName,
-            255,
-            'Краткое название',
-        );
-        $legalName = self::optionalName(
-            $legalName,
-            500,
-            'Юридическое название',
-        );
-        $slug = Slugger::fromText(
-            trim($slug) === '' ? $name : $slug,
-            'organization',
-        );
+        $shortName = self::optionalName($shortName, 255, 'Краткое название');
+        $legalName = self::optionalName($legalName, 500, 'Юридическое название');
+        $slug = Slugger::fromText(trim($slug) === '' ? $name : $slug, 'organization');
 
         if ($slug === '' || strlen($slug) > 180) {
-            throw new InvalidArgumentException(
-                'Некорректный адрес организации.'
-            );
+            throw new InvalidArgumentException('Некорректный адрес организации.');
         }
 
-        $ownsTransaction = !$this->pdo->inTransaction();
-        if ($ownsTransaction) {
-            $this->pdo->beginTransaction();
-        }
+        $this->storage->atomic(function () use (
+            $publicId, $name, $type, $parentPublicId, $slug,
+            $shortName, $legalName, $descriptionInput, $sortOrder, $siteKey,
+        ): void {
+            $unit = $this->requiredUnit($publicId, $siteKey);
+            $root = $this->repository->siteRoot($siteKey);
+            $parent = $this->parentUnit($parentPublicId, $siteKey);
 
-        try {
-            $unit = $this->requiredUnit(
-                $publicId,
-                $siteKey,
-            );
-            $root = $this->repository->siteRoot(
-                $siteKey,
-            );
-            $parent = $this->parentUnit(
-                $parentPublicId,
-                $siteKey,
-            );
-
-            if (
-                $root !== null
-                && $unit->id !== $root->id
-                && $parent === null
-            ) {
+            if ($root !== null && $unit->id !== $root->id && $parent === null) {
                 $parent = $root;
             }
-
-            if (
-                $parent !== null
-                && $parent->status !== 'active'
-            ) {
-                throw new InvalidArgumentException(
-                    'Нельзя переместить организацию в архивированный раздел.'
-                );
+            if ($parent !== null && $parent->status !== 'active') {
+                throw new InvalidArgumentException('Нельзя переместить организацию в архивированный раздел.');
             }
-
-            if (
-                $root !== null
-                && $unit->id === $root->id
-                && $parent !== null
-            ) {
-                throw new InvalidArgumentException(
-                    'Корневая организация сайта не может иметь родителя.'
-                );
+            if ($root !== null && $unit->id === $root->id && $parent !== null) {
+                throw new InvalidArgumentException('Корневая организация сайта не может иметь родителя.');
             }
-
             if ($parent !== null) {
                 if ($parent->id === $unit->id) {
-                    throw new InvalidArgumentException(
-                        'Организация не может быть родителем самой себя.'
-                    );
+                    throw new InvalidArgumentException('Организация не может быть родителем самой себя.');
                 }
-
-                if (
-                    $parent->path === $unit->path
-                    || str_starts_with(
-                        $parent->path,
-                        $unit->path . '/',
-                    )
-                ) {
-                    throw new InvalidArgumentException(
-                        'Нельзя переместить организацию внутрь её собственного подразделения.'
-                    );
+                if ($parent->path === $unit->path || str_starts_with($parent->path, $unit->path . '/')) {
+                    throw new InvalidArgumentException('Нельзя переместить организацию внутрь её собственного подразделения.');
                 }
             }
 
-            $newPath = self::buildPath(
-                $parent?->path,
-                $slug,
+            $newPath = self::buildPath($parent?->path, $slug);
+            $subtree = $this->repository->subtree($unit);
+            $subtreeIds = array_fill_keys(
+                array_map(static fn(OrganizationUnit $item): int => $item->id, $subtree),
+                true,
             );
+            $paths = [];
 
-            $this->relocateSubtree(
-                $unit,
-                $newPath,
-            );
+            foreach ($subtree as $item) {
+                $suffix = $item->id === $unit->id ? '' : substr($item->path, strlen($unit->path));
+                $candidate = $newPath . $suffix;
+                self::assertPath($candidate);
 
-            $statement = $this->pdo->prepare(
-                'UPDATE organization_units
-                 SET parent_id = :parent_id,
-                     unit_type = :unit_type,
-                     slug = :slug,
-                     path = :path,
-                     name = :name,
-                     short_name = :short_name,
-                     legal_name = :legal_name,
-                     description_html = :description_html,
-                     sort_order = :sort_order,
-                     updated_at = :updated_at
-                 WHERE id = :id'
-            );
-            $statement->execute([
-                'parent_id' => $parent?->id,
-                'unit_type' => $type,
+                $existing = $this->repository->findByPath($candidate, $siteKey);
+                if ($existing !== null && !isset($subtreeIds[$existing->id])) {
+                    throw new InvalidArgumentException('Перемещение создаёт конфликт адресов организаций.');
+                }
+                if ($item->id !== $unit->id) {
+                    $paths[$item->id] = $candidate;
+                }
+            }
+
+            $now = gmdate('Y-m-d H:i:s');
+            if ($paths !== []) {
+                $this->repository->updatePaths($paths, $now);
+            }
+
+            $this->repository->update($unit, [
+                'parentId' => $parent?->id,
+                'type' => $type,
                 'slug' => $slug,
                 'path' => $newPath,
                 'name' => $name,
-                'short_name' => $shortName,
-                'legal_name' => $legalName,
-                'description_html' => HtmlSanitizer::fromEditorInput(
-                    $descriptionInput,
-                ),
-                'sort_order' => $sortOrder,
-                'updated_at' => gmdate('Y-m-d H:i:s'),
-                'id' => $unit->id,
+                'shortName' => $shortName,
+                'legalName' => $legalName,
+                'descriptionHtml' => HtmlSanitizer::fromEditorInput($descriptionInput),
+                'sortOrder' => $sortOrder,
+                'updatedAt' => $now,
             ]);
-
-            if ($ownsTransaction) {
-                $this->pdo->commit();
-            }
-        } catch (Throwable $error) {
-            self::rollbackOwnedTransaction(
-                $this->pdo,
-                $ownsTransaction,
-            );
-
-            if (
-                $error instanceof PDOException
-                && self::isUniqueViolation($error)
-            ) {
-                throw new InvalidArgumentException(
-                    'В этом разделе уже существует организация с таким адресом.',
-                    0,
-                    $error,
-                );
-            }
-
-            throw $error;
-        }
+        });
     }
 
     public function archiveSubtree(
         string $publicId,
         string $siteKey = 'default',
     ): void {
-        $this->setSubtreeStatus(
-            $publicId,
-            'archived',
-            $siteKey,
-        );
+        $this->changeSubtreeStatus($publicId, 'archived', $siteKey, false);
     }
 
     public function restoreSubtree(
         string $publicId,
         string $siteKey = 'default',
     ): void {
-        $unit = $this->requiredUnit(
-            $publicId,
-            $siteKey,
-        );
-
-        if ($unit->parentId !== null) {
-            $parent = $this->repository->findById(
-                $unit->parentId,
-                $siteKey,
-            );
-
-            if (
-                $parent === null
-                || $parent->status !== 'active'
-            ) {
-                throw new InvalidArgumentException(
-                    'Сначала восстановите родительскую организацию.'
-                );
-            }
-        }
-
-        $this->setSubtreeStatus(
-            $publicId,
-            'active',
-            $siteKey,
-        );
+        $this->changeSubtreeStatus($publicId, 'active', $siteKey, true);
     }
 
-    private function setSubtreeStatus(
+    private function changeSubtreeStatus(
         string $publicId,
         string $status,
         string $siteKey,
+        bool $restoring,
     ): void {
         self::assertUuid($publicId);
         $siteKey = self::siteKey($siteKey);
 
         if (!in_array($status, ['active', 'archived'], true)) {
-            throw new InvalidArgumentException(
-                'Некорректный статус организации.'
-            );
+            throw new InvalidArgumentException('Некорректный статус организации.');
         }
 
-        $unit = $this->requiredUnit(
-            $publicId,
-            $siteKey,
-        );
-        $root = $this->repository->siteRoot(
-            $siteKey,
-        );
+        $this->storage->atomic(function () use ($publicId, $status, $siteKey, $restoring): void {
+            $unit = $this->requiredUnit($publicId, $siteKey);
 
-        if (
-            $status === 'archived'
-            && $root !== null
-            && $root->id === $unit->id
-        ) {
-            throw new InvalidArgumentException(
-                'Корневую организацию сайта нельзя архивировать.'
-            );
-        }
-
-        $subtree = $this->repository->subtree($unit);
-        $statement = $this->pdo->prepare(
-            'UPDATE organization_units
-             SET status = :status,
-                 updated_at = :updated_at
-             WHERE id = :id'
-        );
-        $now = gmdate('Y-m-d H:i:s');
-
-        $ownsTransaction = !$this->pdo->inTransaction();
-        if ($ownsTransaction) {
-            $this->pdo->beginTransaction();
-        }
-
-        try {
-            foreach ($subtree as $item) {
-                $statement->execute([
-                    'status' => $status,
-                    'updated_at' => $now,
-                    'id' => $item->id,
-                ]);
+            if ($restoring && $unit->parentId !== null) {
+                $parent = $this->repository->findById($unit->parentId, $siteKey);
+                if ($parent === null || $parent->status !== 'active') {
+                    throw new InvalidArgumentException('Сначала восстановите родительскую организацию.');
+                }
             }
 
-            if ($ownsTransaction) {
-                $this->pdo->commit();
+            $root = $this->repository->siteRoot($siteKey);
+            if ($status === 'archived' && $root !== null && $root->id === $unit->id) {
+                throw new InvalidArgumentException('Корневую организацию сайта нельзя архивировать.');
             }
-        } catch (Throwable $error) {
-            self::rollbackOwnedTransaction(
-                $this->pdo,
-                $ownsTransaction,
+
+            $this->repository->updateStatuses(
+                $this->repository->subtree($unit),
+                $status,
+                gmdate('Y-m-d H:i:s'),
             );
-            throw $error;
-        }
-    }
-
-    private function relocateSubtree(
-        OrganizationUnit $root,
-        string $newRootPath,
-    ): void {
-        $subtree = $this->repository->subtree($root);
-        $subtreeIds = array_fill_keys(
-            array_map(
-                static fn(OrganizationUnit $unit): int =>
-                    $unit->id,
-                $subtree,
-            ),
-            true,
-        );
-        $paths = [];
-
-        foreach ($subtree as $unit) {
-            $suffix = $unit->id === $root->id
-                ? ''
-                : substr(
-                    $unit->path,
-                    strlen($root->path),
-                );
-            $candidate = $newRootPath . $suffix;
-
-            self::assertPath($candidate);
-
-            $existing = $this->repository->findByPath(
-                $candidate,
-                $root->siteKey,
-            );
-
-            if (
-                $existing !== null
-                && !isset($subtreeIds[$existing->id])
-            ) {
-                throw new InvalidArgumentException(
-                    'Перемещение создаёт конфликт адресов организаций.'
-                );
-            }
-
-            $paths[$unit->id] = $candidate;
-        }
-
-        $update = $this->pdo->prepare(
-            'UPDATE organization_units
-             SET path = :path,
-                 updated_at = :updated_at
-             WHERE id = :id'
-        );
-        $now = gmdate('Y-m-d H:i:s');
-
-        foreach ($subtree as $unit) {
-            if ($unit->id === $root->id) {
-                continue;
-            }
-
-            $update->execute([
-                'path' => $paths[$unit->id],
-                'updated_at' => $now,
-                'id' => $unit->id,
-            ]);
-        }
+        });
     }
 
     private function requiredUnit(
@@ -698,15 +411,6 @@ final class OrganizationService
             throw new InvalidArgumentException(
                 'Некорректный public ID организации.'
             );
-        }
-    }
-
-    private static function rollbackOwnedTransaction(
-        PDO $pdo,
-        bool $ownsTransaction,
-    ): void {
-        if ($ownsTransaction && $pdo->inTransaction()) {
-            $pdo->rollBack();
         }
     }
 
@@ -796,18 +500,4 @@ final class OrganizationService
         return $value;
     }
 
-    private static function isUniqueViolation(
-        PDOException $error,
-    ): bool {
-        $sqlState = (string) (
-            $error->errorInfo[0]
-            ?? $error->getCode()
-        );
-
-        return in_array(
-            $sqlState,
-            ['23000', '23505'],
-            true,
-        );
-    }
 }

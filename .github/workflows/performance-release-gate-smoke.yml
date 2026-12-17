@@ -29,10 +29,10 @@ jobs:
       - name: Получить исходный код
         uses: actions/checkout@v4
 
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.6'
           coverage: none
 
       - name: Проверить синтаксис
@@ -72,7 +72,7 @@ jobs:
               "memory_mb": 4096,
               "storage": "temporary SSD",
               "web_server": "Nginx smoke",
-              "php": "PHP 8.3",
+              "php": "PHP 8.6",
               "database": "PostgreSQL smoke"
             },
             "limits": {
@@ -105,7 +105,7 @@ jobs:
               "memory_mb": 4096,
               "storage": "temporary SSD",
               "web_server": "Nginx smoke",
-              "php": "PHP 8.3",
+              "php": "PHP 8.6",
               "database": "PostgreSQL smoke"
             },
             "limits": {

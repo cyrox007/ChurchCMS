@@ -8,6 +8,9 @@ on:
     paths:
       - 'index.php'
       - 'install.php'
+      - 'core/DatabaseBackend.php'
+      - 'core/DatabaseManager.php'
+      - 'tools/storage-contracts-smoke.php'
       - '.htaccess'
       - 'deploy/apache/**'
       - 'tools/apache-http-smoke.sh'
@@ -26,12 +29,12 @@ jobs:
       - name: Получить исходный код
         uses: actions/checkout@v4
 
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.6'
           coverage: none
-          extensions: pdo, pdo_sqlite, dom, fileinfo, openssl
+          extensions: pdo, pdo_sqlite, dom, fileinfo, openssl, mbstring
 
       - name: Проверить синтаксис точки входа
         run: php -l index.php
@@ -78,6 +81,27 @@ jobs:
             exit 1
           fi
 
+          curl --fail --silent --show-error --cookie-jar /tmp/churchcms-first-run.cookies \
+            'http://127.0.0.1:18080/install.php?step=2' -o /tmp/churchcms-db-choice.html
+          for driver in pgsql mysql mariadb mongodb redis; do
+            grep -q "value=\"$driver\"" /tmp/churchcms-db-choice.html
+          done
+          csrf="$(sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p' /tmp/churchcms-db-choice.html | head -1)"
+          test -n "$csrf"
+          for driver in mongodb redis; do
+            curl --fail --silent --show-error --cookie /tmp/churchcms-first-run.cookies \
+              --data-urlencode "csrf_token=$csrf" --data-urlencode 'step=2' \
+              --data-urlencode 'site_name=Тест' --data-urlencode 'profile=parish' \
+              --data-urlencode 'site_url=http://127.0.0.1:18080' \
+              --data-urlencode "db_driver=$driver" --data-urlencode 'db_user=fixture' \
+              --data-urlencode 'db_password=synthetic-secret-238' \
+              'http://127.0.0.1:18080/install.php?step=2' -o /tmp/churchcms-db-denied.html
+            grep -q 'ещё не реализован' /tmp/churchcms-db-denied.html
+            ! grep -q 'synthetic-secret-238' /tmp/churchcms-db-denied.html
+            test ! -e config/local.php
+            test ! -e storage/.database-backend
+          done
+
   apache-http:
     runs-on: ubuntu-24.04
     services:
@@ -99,9 +123,10 @@ jobs:
         uses: actions/checkout@v4
       - name: Подготовить Apache и PHP для HTTP-проверки
         run: |
+          sudo add-apt-repository -y ppa:ondrej/php
           sudo apt-get update
-          sudo apt-get install -y apache2 libapache2-mod-php8.3 php8.3-cli php8.3-pgsql php8.3-xml php8.3-gd php8.3-curl php8.3-mbstring postgresql-client
-          sudo update-alternatives --set php /usr/bin/php8.3
+          sudo apt-get install -y apache2 libapache2-mod-php8.6 php8.6-cli php8.6-pgsql php8.6-xml php8.6-gd php8.6-curl php8.6-mbstring postgresql-client
+          sudo update-alternatives --set php /usr/bin/php8.6
       - name: Проверить синтаксис тестов
         run: |
           bash -n tools/apache-http-smoke.sh
@@ -109,3 +134,60 @@ jobs:
           php -l tools/media-public-blob-smoke.php
       - name: Проверить защиту и реальное приложение через Apache
         run: bash tools/apache-http-smoke.sh --application
+
+  sql-installation:
+    name: Установка и нативные операции ${{ matrix.driver }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - driver: pgsql
+            image: postgres:16
+            port: 5432
+            health: pg_isready -U churchcms
+          - driver: mysql
+            image: mysql:8.4
+            port: 3306
+            health: mysqladmin ping -h 127.0.0.1
+          - driver: mariadb
+            image: mariadb:10.11
+            port: 3306
+            health: healthcheck.sh --connect --innodb_initialized
+    env:
+      CHURCHCMS_TEST_SQL: ${{ matrix.driver }}
+      CHURCHCMS_RC_DB_DRIVER: ${{ matrix.driver }}
+      CHURCHCMS_RC_DB_PORT: ${{ matrix.port }}
+    services:
+      database:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_DB: churchcms
+          POSTGRES_USER: churchcms
+          POSTGRES_PASSWORD: churchcms
+          MYSQL_DATABASE: churchcms
+          MYSQL_USER: churchcms
+          MYSQL_PASSWORD: churchcms
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - "${{ matrix.port }}:${{ matrix.port }}"
+        options: >-
+          --health-cmd="${{ matrix.health }}"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+      - name: Подготовить PHP 8.6
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.6'
+          extensions: pdo, pdo_pgsql, pdo_mysql, dom, mbstring, fileinfo, openssl
+          coverage: none
+      - name: Выполнить настоящий веб-мастер
+        run: bash tools/release-candidate-installer.sh
+      - name: Проверить идентичность сервера и нативные операции
+        run: php tools/storage-contracts-smoke.php --sql
+      - name: Проверить повтор миграций
+        run: php bin/migrate.php

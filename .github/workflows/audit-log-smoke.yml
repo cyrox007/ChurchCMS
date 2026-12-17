@@ -1,0 +1,116 @@
+name: Проверка журнала действий
+
+on:
+  push:
+    branches:
+      - develop
+      - main
+      - 'work/**'
+    paths:
+      - 'core/AuditLog.php'
+      - 'core/AuditLogStore.php'
+      - 'core/AuditLogRepository.php'
+      - 'core/Request.php'
+      - 'core/DistributionEventListener.php'
+      - 'core/DistributionEventRegistry.php'
+      - 'database/migrations/20260926_130000_create_audit_events.php'
+      - 'tools/storage-contracts-smoke.php'
+      - 'tools/module-architecture-audit.php'
+      - 'tools/audit-log-smoke.php'
+      - '.github/workflows/audit-log-smoke.yml'
+  pull_request:
+    branches:
+      - develop
+      - main
+      - 'work/**'
+    paths:
+      - 'core/AuditLog.php'
+      - 'core/AuditLogStore.php'
+      - 'core/AuditLogRepository.php'
+      - 'core/Request.php'
+      - 'core/DistributionEventListener.php'
+      - 'core/DistributionEventRegistry.php'
+      - 'database/migrations/20260926_130000_create_audit_events.php'
+      - 'tools/storage-contracts-smoke.php'
+      - 'tools/module-architecture-audit.php'
+      - 'tools/audit-log-smoke.php'
+      - '.github/workflows/audit-log-smoke.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  audit-log-postgresql:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: churchcms
+          POSTGRES_USER: churchcms
+          POSTGRES_PASSWORD: churchcms
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+
+      - name: Подготовить PHP 8.6
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.6'
+          extensions: pdo, pdo_pgsql, dom, mbstring, curl, openssl
+          coverage: none
+
+      - name: Проверить синтаксис
+        run: |
+          set -euo pipefail
+          php -l core/AuditLog.php
+          php -l core/AuditLogStore.php
+          php -l core/AuditLogRepository.php
+          php -l core/Request.php
+          php -l core/DistributionEventListener.php
+          php -l core/DistributionEventRegistry.php
+          php -l database/migrations/20260926_130000_create_audit_events.php
+          php -l tools/storage-contracts-smoke.php
+          php -l tools/module-architecture-audit.php
+          php -l tools/audit-log-smoke.php
+          php bin/migrate.php validate
+
+      - name: Проверить предметный контракт и архитектуру
+        run: |
+          set -euo pipefail
+          php tools/storage-contracts-smoke.php
+          php tools/module-architecture-audit.php
+
+      - name: Подготовить PostgreSQL
+        run: |
+          set -euo pipefail
+          mkdir -p storage/cache storage/logs storage/sessions storage/rate-limits storage/uploads
+          cat > config/local.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          return [
+              'installation' => ['completed' => true],
+              'security' => ['secret_key' => base64_encode(str_repeat('a', 32))],
+              'database' => [
+                  'driver' => 'pgsql',
+                  'host' => '127.0.0.1',
+                  'port' => 5432,
+                  'database' => 'churchcms',
+                  'username' => 'churchcms',
+                  'password' => 'churchcms',
+              ],
+          ];
+          PHP
+          php bin/migrate.php
+
+      - name: Проверить запись журнала действий
+        run: php tools/audit-log-smoke.php

@@ -5,14 +5,12 @@ declare(strict_types=1);
 namespace ChurchCMS\Modules\Saints;
 
 use ChurchCMS\Modules\Organizations\OrganizationAccessService;
-use ChurchCMS\Modules\Organizations\OrganizationRepository;
 use ChurchCMS\Modules\Organizations\OrganizationUnit;
 
 final class SaintOrganizationAccessService
 {
     public function __construct(
         private readonly OrganizationAccessService $access,
-        private readonly OrganizationRepository $organizations,
     ) {
     }
 
@@ -20,7 +18,6 @@ final class SaintOrganizationAccessService
     {
         return new self(
             OrganizationAccessService::fromDatabase(),
-            OrganizationRepository::fromDatabase(),
         );
     }
 
@@ -54,7 +51,7 @@ final class SaintOrganizationAccessService
 
     public function assignableOwner(int $userId, string $permission, string $publicId, string $siteKey = 'default'): ?OrganizationUnit
     {
-        $owner = $this->organizations->findByPublicId(trim($publicId), $siteKey);
+        $owner = $this->access->findUnit(trim($publicId), $siteKey);
         if ($owner === null || $owner->status !== 'active') {
             return null;
         }
@@ -63,7 +60,7 @@ final class SaintOrganizationAccessService
 
     public function canAccess(int $userId, string $permission, SaintRecord $saint): bool
     {
-        $owner = $this->organizations->findByPublicId(
+        $owner = $this->access->findUnit(
             $saint->ownerOrganizationPublicId,
             $saint->siteKey,
         );

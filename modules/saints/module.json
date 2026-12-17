@@ -3,5 +3,26 @@
   "name": "Святые",
   "version": "0.1.0",
   "runtime": "runtime.php",
-  "capabilities": []
+  "capabilities": [],
+  "architecture": 1,
+  "disableable": true,
+  "dependencies": [
+    "organizations"
+  ],
+  "exports": [],
+  "permissions": [
+    "saints.read",
+    "saints.manage"
+  ],
+  "routes": {
+    "admin_saints": "saints.read",
+    "admin_saints_create": "saints.manage",
+    "admin_saints_update": "saints.manage",
+    "admin_saints_publish": "saints.manage",
+    "admin_saints_unpublish": "saints.manage",
+    "saints_index": null,
+    "saints_show": null,
+    "api_v1_saints": null,
+    "api_v1_saints_show": null
+  }
 }

@@ -12,6 +12,10 @@ final class Router
     private static ?self $instance = null;
 
     private array $routes = [];
+    /** @var array<class-string,\Closure> */
+    private array $controllerFactories = [];
+    /** @var array<string,string> */
+    private array $routePermissions = [];
     private array $globalMiddlewares = [];
     private array $preDispatchHandlers = [];
     private ?string $groupPrefix = null;
@@ -19,6 +23,61 @@ final class Router
     public static function getInstance(): self
     {
         return self::$instance ??= new self();
+    }
+
+    /** Фабрики создают контроллер и его зависимости только для текущего вызова. */
+    public function registerControllerFactory(string $class, \Closure $factory): void
+    {
+        if (isset($this->controllerFactories[$class])) {
+            throw new RuntimeException("Фабрика контроллера уже зарегистрирована: {$class}.");
+        }
+        $this->controllerFactories[$class] = $factory;
+    }
+
+    public function createController(string $class): object
+    {
+        $factory = $this->controllerFactories[$class] ?? null;
+        $controller = $factory === null ? new $class() : $factory();
+        if (!$controller instanceof $class) {
+            throw new RuntimeException("Фабрика вернула неверный контроллер: {$class}.");
+        }
+        return $controller;
+    }
+
+    public function routes(): array
+    {
+        return $this->routes;
+    }
+
+    /** Сверяет фактическую регистрацию с декларацией и защищёнными входами. */
+    public function validateModuleRoutes(ModuleManifest $manifest, int $offset): void
+    {
+        $declared = $manifest->routes();
+        $actual = [];
+        foreach (array_slice($this->routes, $offset) as $route) {
+            $name = $route['name'];
+            if (!array_key_exists($name, $declared)) {
+                throw new RuntimeException("Маршрут {$name} не объявлен модулем " . $manifest->id());
+            }
+            if (str_starts_with($route['path'], '/admin/') && $declared[$name] === null) {
+                throw new RuntimeException("Не объявлено право административного маршрута {$name}.");
+            }
+            if ($declared[$name] !== null
+                && !in_array(\ChurchCMS\App\Middlewares\RequireAdminMiddleware::class, $route['middlewares'], true)) {
+                throw new RuntimeException("Нет защиты административного маршрута {$name}.");
+            }
+            if ($declared[$name] !== null && !in_array($route['method'], ['GET', 'HEAD', 'OPTIONS'], true)
+                && !in_array(\ChurchCMS\App\Middlewares\CsrfMiddleware::class, $route['middlewares'], true)) {
+                throw new RuntimeException("Нет защиты CSRF маршрута {$name}.");
+            }
+            if ($declared[$name] !== null) {
+                $this->routePermissions[$name] = $declared[$name];
+            }
+            $actual[$name] = true;
+        }
+        if (array_diff_key($declared, $actual) !== []) {
+            throw new RuntimeException('Не зарегистрированы объявленные маршруты модуля ' . $manifest->id());
+        }
     }
 
     public function addPreDispatchHandler(
@@ -207,8 +266,12 @@ final class Router
                 }
             }
 
+            if (isset($this->routePermissions[$route['name']])) {
+                \ChurchCMS\App\Services\AdminAuthorization::requirePermission($request, $this->routePermissions[$route['name']]);
+            }
+
             [$class, $action] = $route['controller'];
-            $instance = new $class();
+            $instance = $this->createController($class);
             if (!method_exists($instance, $action)) {
                 throw new RuntimeException("Controller action not found: {$class}::{$action}");
             }

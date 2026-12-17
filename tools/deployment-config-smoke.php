@@ -56,7 +56,7 @@ $expect($fpm, 'upload_max_filesize] = 512M', 'PHP upload_max_filesize не со�
 $expect($fpm, 'post_max_size] = 520M', 'PHP post_max_size должен быть больше upload_max_filesize.');
 $expect($fpm, 'display_errors] = off', 'PHP-FPM не отключает вывод внутренних ошибок.');
 
-$socket = '/run/php/php8.3-fpm-churchcms.sock';
+$socket = '/run/php/php8.6-fpm-churchcms.sock';
 $expect($nginx, $socket, 'Nginx использует другой PHP-FPM socket.');
 $expect($fpm, 'listen = ' . $socket, 'PHP-FPM использует другой socket.');
 
@@ -84,7 +84,7 @@ foreach (array_unique($matches[1] ?? []) as $relative) {
 
 foreach ([
     'nginx -t',
-    'php-fpm8.3 -t',
+    'php-fpm8.6 -t',
     'bin/release-audit.php',
     'bin/migrate.php validate',
     'bin/backup.php create',

@@ -15,7 +15,7 @@
 ## Автоматические проверки
 
 - `php bin/release-audit.php`: [ ] пройден
-- PHP 8.3 CI: [ ] пройден
+- PHP 8.6 CI: [ ] пройден
 - PostgreSQL: [ ] пройден
 - MySQL: [ ] пройден
 - installer: [ ] пройден

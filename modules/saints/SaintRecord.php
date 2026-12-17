@@ -21,6 +21,7 @@ final readonly class SaintRecord
         public int $sortOrder,
         public string $createdAt,
         public string $updatedAt,
+        public int $editVersion = 1,
     ) {
     }
 }

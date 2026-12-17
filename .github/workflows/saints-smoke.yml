@@ -40,10 +40,10 @@ jobs:
     steps:
       - name: Получить исходный код
         uses: actions/checkout@v4
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.6'
           extensions: pdo, pdo_pgsql, dom, mbstring
           coverage: none
       - name: Проверить синтаксис и миграции
@@ -69,8 +69,32 @@ jobs:
           ];
           PHP
           php bin/migrate.php
-      - name: Проверить lifecycle святых
+      - name: Проверить жизненный цикл святых
         run: php tools/saints-smoke.php
+
+      - name: Проверить прямые HTTP-запросы к отключённым модулям
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -r '$config = require "config/local.php"; $config["modules"]["disabled"] = ["saints", "ministries"]; file_put_contents("config/local.php", "<?php return " . var_export($config, true) . ";");'
+          php -S 127.0.0.1:18084 -t . > /tmp/churchcms-disabled-modules.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -s -o /dev/null http://127.0.0.1:18084/health; then break; fi
+            sleep 0.2
+          done
+          for module in saints ministries; do
+            for path in "/$module" "/$module/test-id" "/api/v1/$module" "/api/v1/$module/test-id" "/admin/$module"; do
+              code="$(curl -sS -o /tmp/churchcms-disabled-body -w '%{http_code}' "http://127.0.0.1:18084$path")"
+              test "$code" = 404
+            done
+            for path in "/admin/$module" "/admin/$module/test-id" "/admin/$module/test-id/publish"; do
+              code="$(curl -sS -X POST -o /tmp/churchcms-disabled-body -w '%{http_code}' "http://127.0.0.1:18084$path")"
+              test "$code" = 404
+            done
+          done
+          echo 'Прямые запросы к отключённым модулям отклонены.'
 
   saints-mysql:
     runs-on: ubuntu-latest
@@ -91,10 +115,10 @@ jobs:
     steps:
       - name: Получить исходный код
         uses: actions/checkout@v4
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.6'
           extensions: pdo, pdo_mysql, dom, mbstring
           coverage: none
       - name: Подготовить MySQL
@@ -114,5 +138,5 @@ jobs:
           ];
           PHP
           php bin/migrate.php
-      - name: Проверить lifecycle святых
+      - name: Проверить жизненный цикл святых
         run: php tools/saints-smoke.php

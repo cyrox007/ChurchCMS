@@ -5,19 +5,35 @@ on:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'core/Migration.php'
       - 'core/ReversibleMigration.php'
+      - 'core/MigrationExecutor.php'
       - 'core/MigrationRunner.php'
+      - 'core/SqlMigration.php'
+      - 'core/SqlMigrationExecutor.php'
+      - 'core/StorageMigrations.php'
+      - 'bin/migrate.php'
+      - 'tools/storage-contracts-smoke.php'
+      - 'tools/module-architecture-audit.php'
       - '.github/workflows/reversible-migration-smoke.yml'
   pull_request:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'core/Migration.php'
       - 'core/ReversibleMigration.php'
+      - 'core/MigrationExecutor.php'
       - 'core/MigrationRunner.php'
+      - 'core/SqlMigration.php'
+      - 'core/SqlMigrationExecutor.php'
+      - 'core/StorageMigrations.php'
+      - 'bin/migrate.php'
+      - 'tools/storage-contracts-smoke.php'
+      - 'tools/module-architecture-audit.php'
       - '.github/workflows/reversible-migration-smoke.yml'
 
 permissions:
@@ -46,22 +62,31 @@ jobs:
       - name: Получить исходный код
         uses: actions/checkout@v4
 
-      - name: Подготовить PHP 8.3
+      - name: Подготовить PHP 8.6
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.6'
           extensions: pdo, pdo_pgsql
           coverage: none
 
       - name: Проверить синтаксис
         run: |
           set -euo pipefail
+          php -l core/Migration.php
           php -l core/ReversibleMigration.php
+          php -l core/MigrationExecutor.php
           php -l core/MigrationRunner.php
+          php -l core/SqlMigration.php
+          php -l core/SqlMigrationExecutor.php
+          php -l core/StorageMigrations.php
+          php -l bin/migrate.php
+          php -l tools/storage-contracts-smoke.php
+          php -l tools/module-architecture-audit.php
 
       - name: Настроить тестовую БД
         run: |
           set -euo pipefail
+          mkdir -p storage/cache storage/logs storage/sessions storage/rate-limits storage/uploads
           cat > config/local.php <<'PHP'
           <?php
 
@@ -157,6 +182,13 @@ jobs:
           };
           PHP
 
+      - name: Проверить независимый жизненный цикл
+        run: |
+          set -euo pipefail
+          php tools/storage-contracts-smoke.php
+          php tools/module-architecture-audit.php
+          php bin/migrate.php validate
+
       - name: Проверить предварительный отказ и обратный порядок
         run: |
           set -euo pipefail
@@ -171,9 +203,13 @@ jobs:
 
           use ChurchCMS\Core\DatabaseManager;
           use ChurchCMS\Core\MigrationRunner;
+          use ChurchCMS\Core\SqlMigrationExecutor;
           use RuntimeException;
 
-          $runner = new MigrationRunner(DatabaseManager::getInstance(), CHURCHCMS_ROOT);
+          $runner = new MigrationRunner(
+              new SqlMigrationExecutor(DatabaseManager::getInstance()),
+              CHURCHCMS_ROOT,
+          );
           $pdo = DatabaseManager::getInstance()->connection();
 
           try {

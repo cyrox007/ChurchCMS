@@ -7,17 +7,25 @@ namespace ChurchCMS\Modules\Saints;
 use ChurchCMS\App\Services\AdminAuthorization;
 use ChurchCMS\App\Services\AdminShell;
 use ChurchCMS\Core\AuditLog;
+use ChurchCMS\Core\ConcurrentModification;
 use ChurchCMS\Core\Request;
 use ChurchCMS\Core\Response;
 use InvalidArgumentException;
 
 final class SaintsAdminController
 {
+    public function __construct(
+        private readonly SaintStore $repository,
+        private readonly SaintService $service,
+        private readonly SaintOrganizationAccessService $access,
+    ) {
+    }
+
     public function index(Request $request): never
     {
         AdminAuthorization::requirePermission($request, 'saints.read');
         $userId = self::userId($request);
-        $access = SaintOrganizationAccessService::fromDatabase();
+        $access = $this->access;
         $canManage = AdminAuthorization::can($request, 'saints.manage');
 
         AdminShell::page(
@@ -25,7 +33,7 @@ final class SaintsAdminController
             'admin.saints',
             [
                 'title' => 'Святые',
-                'saints' => SaintRepository::fromDatabase()->adminList(
+                'saints' => $this->repository->adminList(
                     $access->visibleOwnerPublicIds($userId, 'saints.read'),
                 ),
                 'organizationUnits' => $canManage
@@ -45,7 +53,7 @@ final class SaintsAdminController
     {
         AdminAuthorization::requirePermission($request, 'saints.manage');
         $userId = self::userId($request);
-        $access = SaintOrganizationAccessService::fromDatabase();
+        $access = $this->access;
         $owner = $access->assignableOwner(
             $userId,
             'saints.manage',
@@ -56,7 +64,7 @@ final class SaintsAdminController
         }
 
         try {
-            $publicId = SaintService::fromDatabase()->createDraft(
+            $publicId = $this->service->createDraft(
                 ownerOrganizationPublicId: $owner->publicId,
                 displayName: (string) $request->post('display_name', ''),
                 saintRank: self::nullable($request->post('saint_rank', null)),
@@ -78,8 +86,8 @@ final class SaintsAdminController
     {
         AdminAuthorization::requirePermission($request, 'saints.manage');
         $userId = self::userId($request);
-        $record = self::record($publicId);
-        $access = SaintOrganizationAccessService::fromDatabase();
+        $record = $this->record($publicId);
+        $access = $this->access;
         if (!$access->canAccess($userId, 'saints.manage', $record)) {
             Response::text('403 Forbidden', 403);
         }
@@ -94,7 +102,7 @@ final class SaintsAdminController
         }
 
         try {
-            SaintService::fromDatabase()->update(
+            $this->service->update(
                 publicId: $record->publicId,
                 ownerOrganizationPublicId: $owner->publicId,
                 displayName: (string) $request->post('display_name', ''),
@@ -105,9 +113,12 @@ final class SaintsAdminController
                 biographyInput: (string) $request->post('biography', ''),
                 sortOrder: (int) $request->post('sort_order', 0),
                 siteKey: $record->siteKey,
+                expectedVersion: ConcurrentModification::submitted($request->post('edit_version', null), $record->editVersion),
             );
             self::audit($request, $record->publicId, 'saint.updated');
             Response::redirectLocal('/admin/saints?status=updated');
+        } catch (ConcurrentModification) {
+            Response::redirectLocal('/admin/saints?status=conflict');
         } catch (InvalidArgumentException $error) {
             error_log('ChurchCMS saint update: ' . $error->getMessage());
             Response::redirectLocal('/admin/saints?status=invalid');
@@ -116,25 +127,35 @@ final class SaintsAdminController
 
     public function publish(Request $request, string $publicId): never
     {
-        $record = self::authorized($request, $publicId);
-        SaintService::fromDatabase()->publish($record->publicId, $record->siteKey);
+        $record = $this->authorized($request, $publicId);
+        try {
+            $this->service->publish($record->publicId, $record->siteKey,
+                ConcurrentModification::submitted($request->post('edit_version', null), $record->editVersion));
+        } catch (ConcurrentModification) {
+            Response::redirectLocal('/admin/saints?status=conflict');
+        }
         self::audit($request, $record->publicId, 'saint.published');
         Response::redirectLocal('/admin/saints?status=published');
     }
 
     public function unpublish(Request $request, string $publicId): never
     {
-        $record = self::authorized($request, $publicId);
-        SaintService::fromDatabase()->unpublish($record->publicId, $record->siteKey);
+        $record = $this->authorized($request, $publicId);
+        try {
+            $this->service->unpublish($record->publicId, $record->siteKey,
+                ConcurrentModification::submitted($request->post('edit_version', null), $record->editVersion));
+        } catch (ConcurrentModification) {
+            Response::redirectLocal('/admin/saints?status=conflict');
+        }
         self::audit($request, $record->publicId, 'saint.unpublished');
         Response::redirectLocal('/admin/saints?status=unpublished');
     }
 
-    private static function authorized(Request $request, string $publicId): SaintRecord
+    private function authorized(Request $request, string $publicId): SaintRecord
     {
         AdminAuthorization::requirePermission($request, 'saints.manage');
-        $record = self::record($publicId);
-        if (!SaintOrganizationAccessService::fromDatabase()->canAccess(
+        $record = $this->record($publicId);
+        if (!$this->access->canAccess(
             self::userId($request),
             'saints.manage',
             $record,
@@ -144,9 +165,9 @@ final class SaintsAdminController
         return $record;
     }
 
-    private static function record(string $publicId): SaintRecord
+    private function record(string $publicId): SaintRecord
     {
-        $record = SaintRepository::fromDatabase()->find(trim($publicId));
+        $record = $this->repository->find(trim($publicId));
         if ($record === null) {
             Response::text('404 Not Found', 404);
         }
@@ -187,6 +208,7 @@ final class SaintsAdminController
             'updated' => ['kind' => 'success', 'title' => 'Карточка обновлена', 'message' => 'Изменения сохранены.'],
             'published' => ['kind' => 'success', 'title' => 'Карточка опубликована', 'message' => 'Материал доступен на сайте.'],
             'unpublished' => ['kind' => 'success', 'title' => 'Карточка снята с публикации', 'message' => 'Материал снова находится в черновиках.'],
+            'conflict' => ['kind' => 'error', 'title' => 'Конфликт изменений', 'message' => 'Запись была изменена. Проверьте актуальные данные и повторите действие.'],
             'invalid' => ['kind' => 'error', 'title' => 'Изменения не сохранены', 'message' => 'Проверьте заполнение полей.'],
             default => null,
         };

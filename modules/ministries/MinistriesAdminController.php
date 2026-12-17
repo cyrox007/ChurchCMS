@@ -7,18 +7,26 @@ namespace ChurchCMS\Modules\Ministries;
 use ChurchCMS\App\Services\AdminAuthorization;
 use ChurchCMS\App\Services\AdminShell;
 use ChurchCMS\Core\AuditLog;
+use ChurchCMS\Core\ConcurrentModification;
 use ChurchCMS\Core\Request;
 use ChurchCMS\Core\Response;
 use InvalidArgumentException;
 
 final class MinistriesAdminController
 {
+    public function __construct(
+        private readonly MinistryStore $repository,
+        private readonly MinistryService $service,
+        private readonly MinistryOrganizationAccessService $access,
+    ) {
+    }
+
     public function index(Request $request): never
     {
         AdminAuthorization::requirePermission($request, 'ministries.read');
 
         $userId = self::userId($request);
-        $access = MinistryOrganizationAccessService::fromDatabase();
+        $access = $this->access;
         $canManage = AdminAuthorization::can($request, 'ministries.manage');
 
         AdminShell::page(
@@ -26,7 +34,7 @@ final class MinistriesAdminController
             'admin.ministries',
             [
                 'title' => 'Служения и отделы',
-                'ministries' => MinistryRepository::fromDatabase()->adminList(
+                'ministries' => $this->repository->adminList(
                     $access->visibleOwnerPublicIds($userId, 'ministries.read'),
                 ),
                 'organizationUnits' => $canManage
@@ -46,7 +54,7 @@ final class MinistriesAdminController
     {
         AdminAuthorization::requirePermission($request, 'ministries.manage');
         $userId = self::userId($request);
-        $access = MinistryOrganizationAccessService::fromDatabase();
+        $access = $this->access;
         $owner = $access->assignableOwner(
             $userId,
             'ministries.manage',
@@ -57,7 +65,7 @@ final class MinistriesAdminController
         }
 
         try {
-            $publicId = MinistryService::fromDatabase()->createDraft(
+            $publicId = $this->service->createDraft(
                 ownerOrganizationPublicId: $owner->publicId,
                 title: (string) $request->post('title', ''),
                 shortTitle: self::nullable($request->post('short_title', null)),
@@ -80,8 +88,8 @@ final class MinistriesAdminController
     {
         AdminAuthorization::requirePermission($request, 'ministries.manage');
         $userId = self::userId($request);
-        $record = self::record($publicId);
-        $access = MinistryOrganizationAccessService::fromDatabase();
+        $record = $this->record($publicId);
+        $access = $this->access;
         if (!$access->canAccess($userId, 'ministries.manage', $record)) {
             Response::text('403 Forbidden', 403);
         }
@@ -96,7 +104,7 @@ final class MinistriesAdminController
         }
 
         try {
-            MinistryService::fromDatabase()->update(
+            $this->service->update(
                 publicId: $record->publicId,
                 ownerOrganizationPublicId: $owner->publicId,
                 title: (string) $request->post('title', ''),
@@ -108,9 +116,12 @@ final class MinistriesAdminController
                 descriptionInput: (string) $request->post('description', ''),
                 sortOrder: (int) $request->post('sort_order', 0),
                 siteKey: $record->siteKey,
+                expectedVersion: ConcurrentModification::submitted($request->post('edit_version', null), $record->editVersion),
             );
             self::audit($request, $record->publicId, 'ministry.updated');
             Response::redirectLocal('/admin/ministries?status=updated');
+        } catch (ConcurrentModification) {
+            Response::redirectLocal('/admin/ministries?status=conflict');
         } catch (InvalidArgumentException $error) {
             error_log('ChurchCMS ministry update: ' . $error->getMessage());
             Response::redirectLocal('/admin/ministries?status=invalid');
@@ -119,25 +130,35 @@ final class MinistriesAdminController
 
     public function publish(Request $request, string $publicId): never
     {
-        $record = self::authorized($request, $publicId);
-        MinistryService::fromDatabase()->publish($record->publicId, $record->siteKey);
+        $record = $this->authorized($request, $publicId);
+        try {
+            $this->service->publish($record->publicId, $record->siteKey,
+                ConcurrentModification::submitted($request->post('edit_version', null), $record->editVersion));
+        } catch (ConcurrentModification) {
+            Response::redirectLocal('/admin/ministries?status=conflict');
+        }
         self::audit($request, $record->publicId, 'ministry.published');
         Response::redirectLocal('/admin/ministries?status=published');
     }
 
     public function unpublish(Request $request, string $publicId): never
     {
-        $record = self::authorized($request, $publicId);
-        MinistryService::fromDatabase()->unpublish($record->publicId, $record->siteKey);
+        $record = $this->authorized($request, $publicId);
+        try {
+            $this->service->unpublish($record->publicId, $record->siteKey,
+                ConcurrentModification::submitted($request->post('edit_version', null), $record->editVersion));
+        } catch (ConcurrentModification) {
+            Response::redirectLocal('/admin/ministries?status=conflict');
+        }
         self::audit($request, $record->publicId, 'ministry.unpublished');
         Response::redirectLocal('/admin/ministries?status=unpublished');
     }
 
-    private static function authorized(Request $request, string $publicId): MinistryRecord
+    private function authorized(Request $request, string $publicId): MinistryRecord
     {
         AdminAuthorization::requirePermission($request, 'ministries.manage');
-        $record = self::record($publicId);
-        if (!MinistryOrganizationAccessService::fromDatabase()->canAccess(
+        $record = $this->record($publicId);
+        if (!$this->access->canAccess(
             self::userId($request),
             'ministries.manage',
             $record,
@@ -147,9 +168,9 @@ final class MinistriesAdminController
         return $record;
     }
 
-    private static function record(string $publicId): MinistryRecord
+    private function record(string $publicId): MinistryRecord
     {
-        $record = MinistryRepository::fromDatabase()->find(trim($publicId));
+        $record = $this->repository->find(trim($publicId));
         if ($record === null) {
             Response::text('404 Not Found', 404);
         }
@@ -190,6 +211,7 @@ final class MinistriesAdminController
             'updated' => ['kind' => 'success', 'title' => 'Служение обновлено', 'message' => 'Изменения сохранены.'],
             'published' => ['kind' => 'success', 'title' => 'Служение опубликовано', 'message' => 'Карточка доступна на сайте.'],
             'unpublished' => ['kind' => 'success', 'title' => 'Служение снято с публикации', 'message' => 'Карточка снова находится в черновиках.'],
+            'conflict' => ['kind' => 'error', 'title' => 'Конфликт изменений', 'message' => 'Запись была изменена. Проверьте актуальные данные и повторите действие.'],
             'invalid' => ['kind' => 'error', 'title' => 'Изменения не сохранены', 'message' => 'Проверьте заполнение полей.'],
             default => null,
         };

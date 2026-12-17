@@ -122,10 +122,19 @@ check($manager->verify($id), 'Проверка резервной копии н�
 $manifestPath = $backupRoot . '/' . $id . '/manifest.json';
 $manifestJson = file_get_contents($manifestPath);
 $manifest = json_decode($manifestJson, true, 64, JSON_THROW_ON_ERROR);
+check($manifest['database']['driver'] === $db->backend()->value, 'Манифест потерял тип основной СУБД.');
+check(is_string($manifest['database']['server_version'] ?? null) && $manifest['database']['server_version'] !== '', 'Манифест не содержит версию сервера.');
 check($manifest['media']['required_count'] >= 4, 'Не включены оригиналы и производные.');
 check($manifest['media']['archived_count'] === 1, 'Архивный оригинал не включён в снимок.');
 check($manifest['media']['orphan_count'] >= 1, 'Не учтён осиротевший файл.');
 check(!is_file($storage->pathForHash($document->sha256)), 'Резервирование изменило рабочий кэш.');
+
+$foreignManifest = $manifest;
+$foreignManifest['database']['driver'] = $db->backend()->value === 'mysql' ? 'mariadb' : 'mysql';
+file_put_contents($manifestPath, json_encode($foreignManifest, JSON_THROW_ON_ERROR));
+rejects(fn() => (new DatabaseRestoreManager($db, $root, $backupRoot))->restore($id), 'Разрешено восстановление из другого типа СУБД.');
+rejects(fn() => (new FileRestoreManager($db, $root, $backupRoot))->restore($id), 'Разрешена замена конфигурации другим типом СУБД.');
+file_put_contents($manifestPath, $manifestJson);
 
 $blobPath = $backupRoot . '/' . $id . '/media/' . MediaBlobStorage::relativePathForHash($photo->sha256);
 $blob = file_get_contents($blobPath);

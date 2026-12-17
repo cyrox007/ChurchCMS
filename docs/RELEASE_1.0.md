@@ -12,7 +12,7 @@ ChurchCMS 1.0 **ещё не готов к живому развёртывани�
 
 ### Базовая платформа
 
-- PHP 8.3+ standalone runtime без обязательного Composer/vendor runtime;
+- PHP 8.6+ standalone runtime без обязательного Composer/vendor runtime;
 - PostgreSQL и MySQL;
 - web-installer и installation healthcheck;
 - Admin Shell, RBAC, organization scopes, CSRF/session/security headers;
@@ -138,7 +138,7 @@ ChurchCMS 1.0 **ещё не готов к живому развёртывани�
 
 ## Обязательные gate перед живым тестированием
 
-- [x] PHP 8.3 lint/runtime/theme gate;
+- PHP 8.6: автоматические проверки синтаксиса, ядра и тем; результат текущей ветки фиксируется в CI;
 - [x] PostgreSQL runtime и backup/restore;
 - [x] MySQL migrations/readiness;
 - [x] web-installer;

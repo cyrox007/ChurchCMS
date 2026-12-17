@@ -4,77 +4,31 @@ declare(strict_types=1);
 
 namespace ChurchCMS\Core;
 
-use PDO;
 use RuntimeException;
-use Throwable;
 
-final class MigrationRunner
+/**
+ * Общий координатор обнаружения и порядка миграций.
+ *
+ * Исполнение и журнал применённых версий делегируются адаптеру хранилища.
+ */
+final class MigrationRunner implements StorageMigrations
 {
     public function __construct(
-        private readonly DatabaseManager $database,
+        private readonly MigrationExecutor $executor,
         private readonly string $root,
     ) {
     }
 
-    /**
-     * @return list<string> applied migration ids
-     */
+    /** @return list<string> идентификаторы применённых миграций */
     public function migrate(): array
     {
-        $pdo = $this->database->connection();
-        $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
-
-        $this->ensureTable($pdo, $driver);
-        $applied = $this->applied($pdo);
-        $migrations = $this->discover();
-        $executed = [];
-
-        foreach ($migrations as $migration) {
-            $id = $migration->id();
-            if (isset($applied[$id])) {
-                continue;
-            }
-
-            // MySQL фиксирует DDL неявно, поэтому внешняя транзакция вокруг CREATE/ALTER
-            // приводит к попытке commit уже завершённой транзакции.
-            $transactional = $driver !== 'mysql';
-
-            try {
-                if ($transactional) {
-                    $pdo->beginTransaction();
-                }
-
-                $migration->up($pdo, $driver);
-
-                $statement = $pdo->prepare(
-                    'INSERT INTO churchcms_migrations (migration_id, applied_at) VALUES (:id, :applied_at)'
-                );
-                $statement->execute([
-                    'id' => $id,
-                    'applied_at' => gmdate('Y-m-d H:i:s'),
-                ]);
-
-                if ($transactional) {
-                    $pdo->commit();
-                }
-
-                $executed[] = $id;
-            } catch (Throwable $e) {
-                if ($pdo->inTransaction()) {
-                    $pdo->rollBack();
-                }
-
-                throw new RuntimeException("Migration failed: {$id}", 0, $e);
-            }
-        }
-
-        return $executed;
+        return $this->executor->migrate($this->supportedMigrations());
     }
 
     /**
-     * Validate all discoverable migration files without connecting to the database.
+     * Проверяет все найденные миграции без подключения к хранилищу.
      *
-     * @return list<string> migration ids in execution order
+     * @return list<string> идентификаторы в порядке выполнения
      */
     public function validate(): array
     {
@@ -84,27 +38,19 @@ final class MigrationRunner
         );
     }
 
-    /**
-     * @return list<string> идентификаторы уже применённых миграций
-     */
+    /** @return list<string> идентификаторы применённых миграций */
     public function appliedIds(): array
     {
-        $pdo = $this->database->connection();
-        $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
-        $this->ensureTable($pdo, $driver);
-
-        return array_keys($this->applied($pdo));
+        return $this->executor->appliedIds();
     }
 
-    /**
-     * @return list<string> идентификаторы ожидающих миграций
-     */
+    /** @return list<string> идентификаторы ожидающих миграций */
     public function pendingIds(): array
     {
         $applied = array_fill_keys($this->appliedIds(), true);
         $pending = [];
 
-        foreach ($this->discover() as $migration) {
+        foreach ($this->supportedMigrations() as $migration) {
             if (!isset($applied[$migration->id()])) {
                 $pending[] = $migration->id();
             }
@@ -114,177 +60,61 @@ final class MigrationRunner
     }
 
     /**
-     * Применяет только явно перечисленные обратимые миграции.
-     *
-     * Весь набор проверяется до первого изменения БД. При сбое текущая
-     * миграция получает down() даже если запись о ней ещё не попала в
-     * churchcms_migrations. Уже завершённые миграции откатываются в
-     * обратном порядке.
+     * Применяет только выбранные обратимые миграции.
      *
      * @param list<string> $migrationIds
-     * @return list<string> идентификаторы в фактическом порядке применения
+     * @return list<string>
      */
     public function applyReversible(array $migrationIds): array
     {
-        if ($migrationIds === []) {
-            return [];
-        }
-
-        $pdo = $this->database->connection();
-        $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
-        $this->ensureTable($pdo, $driver);
-
-        $available = [];
-        foreach ($this->discover() as $migration) {
-            $available[$migration->id()] = $migration;
-        }
-
-        $applied = $this->applied($pdo);
-        $selected = [];
-
-        foreach ($migrationIds as $id) {
-            if (!is_string($id) || $id === '') {
-                throw new RuntimeException(
-                    'Список применения содержит некорректный идентификатор миграции.'
-                );
-            }
-
-            if (isset($selected[$id])) {
-                continue;
-            }
-
-            $migration = $available[$id] ?? null;
-            if (!$migration instanceof Migration) {
-                throw new RuntimeException(
-                    "Миграция для применения не найдена: {$id}"
-                );
-            }
-
-            if (isset($applied[$id])) {
-                throw new RuntimeException(
-                    "Миграция уже применена: {$id}"
-                );
-            }
-
-            if (!$migration instanceof ReversibleMigration) {
-                throw new RuntimeException(
-                    "Миграция не поддерживает безопасный откат: {$id}"
-                );
-            }
-
-            $selected[$id] = $migration;
-        }
-
-        uksort(
-            $selected,
-            static fn(string $left, string $right): int =>
-                strcmp($left, $right),
+        return $this->executor->applyReversible(
+            $this->selectReversible($migrationIds, false),
         );
-
-        $executed = [];
-
-        foreach ($selected as $id => $migration) {
-            $transactional = $driver !== 'mysql';
-
-            try {
-                if ($transactional) {
-                    $pdo->beginTransaction();
-                }
-
-                $migration->up($pdo, $driver);
-
-                $statement = $pdo->prepare(
-                    'INSERT INTO churchcms_migrations '
-                    . '(migration_id, applied_at) '
-                    . 'VALUES (:id, :applied_at)'
-                );
-                $statement->execute([
-                    'id' => $id,
-                    'applied_at' => gmdate('Y-m-d H:i:s'),
-                ]);
-
-                if ($transactional) {
-                    $pdo->commit();
-                }
-
-                $executed[] = $id;
-            } catch (Throwable $error) {
-                if ($pdo->inTransaction()) {
-                    $pdo->rollBack();
-                }
-
-                $rollbackErrors = [];
-
-                if (!$transactional) {
-                    try {
-                        $migration->down($pdo, $driver);
-                    } catch (Throwable $rollbackError) {
-                        $rollbackErrors[] =
-                            "{$id}: " . $rollbackError->getMessage();
-                    }
-                }
-
-                if ($executed !== []) {
-                    try {
-                        $this->rollback($executed);
-                    } catch (Throwable $rollbackError) {
-                        $rollbackErrors[] =
-                            $rollbackError->getMessage();
-                    }
-                }
-
-                if ($rollbackErrors !== []) {
-                    throw new RuntimeException(
-                        'Миграция завершилась ошибкой, а автоматический '
-                        . 'возврат схемы выполнен не полностью: '
-                        . implode('; ', $rollbackErrors),
-                        0,
-                        $error,
-                    );
-                }
-
-                throw new RuntimeException(
-                    "Не удалось применить обратимую миграцию: {$id}. "
-                    . 'Схема возвращена в исходное состояние.',
-                    0,
-                    $error,
-                );
-            }
-        }
-
-        return $executed;
     }
 
     /**
-     * Откатывает только явно перечисленные применённые обратимые миграции.
-     *
-     * Перед первым изменением БД весь набор проверяется целиком: миграции должны
-     * существовать, быть применены и реализовывать ReversibleMigration.
+     * Откатывает только выбранные обратимые миграции.
      *
      * @param list<string> $migrationIds
-     * @return list<string> идентификаторы в фактическом порядке отката
+     * @return list<string>
      */
     public function rollback(array $migrationIds): array
+    {
+        return $this->executor->rollback(
+            $this->selectReversible($migrationIds, true),
+        );
+    }
+
+    /** @return list<Migration> */
+    private function supportedMigrations(): array
+    {
+        return array_values(array_filter(
+            $this->discover(),
+            fn(Migration $migration): bool => $this->executor->supports($migration),
+        ));
+    }
+
+    /**
+     * @param list<string> $migrationIds
+     * @return list<ReversibleMigration>
+     */
+    private function selectReversible(array $migrationIds, bool $reverse): array
     {
         if ($migrationIds === []) {
             return [];
         }
 
-        $pdo = $this->database->connection();
-        $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
-        $this->ensureTable($pdo, $driver);
-
         $available = [];
         foreach ($this->discover() as $migration) {
             $available[$migration->id()] = $migration;
         }
 
-        $applied = $this->applied($pdo);
         $selected = [];
-
         foreach ($migrationIds as $id) {
             if (!is_string($id) || $id === '') {
-                throw new RuntimeException('Список отката содержит некорректный идентификатор миграции.');
+                throw new RuntimeException(
+                    'Список миграций содержит некорректный идентификатор.',
+                );
             }
 
             if (isset($selected[$id])) {
@@ -292,63 +122,35 @@ final class MigrationRunner
             }
 
             $migration = $available[$id] ?? null;
-            if (!$migration instanceof Migration) {
-                throw new RuntimeException("Миграция для отката не найдена: {$id}");
+            if (!($migration instanceof Migration)) {
+                throw new RuntimeException("Миграция не найдена: {$id}");
             }
 
-            if (!isset($applied[$id])) {
-                throw new RuntimeException("Нельзя откатить неприменённую миграцию: {$id}");
+            if (!($migration instanceof ReversibleMigration)) {
+                throw new RuntimeException(
+                    "Миграция не поддерживает безопасный откат: {$id}",
+                );
             }
 
-            if (!$migration instanceof ReversibleMigration) {
-                throw new RuntimeException("Миграция не поддерживает безопасный откат: {$id}");
+            if (!$this->executor->supports($migration)) {
+                throw new RuntimeException(
+                    "Миграция не поддерживается выбранным адаптером: {$id}",
+                );
             }
 
             $selected[$id] = $migration;
         }
 
-        uksort(
-            $selected,
-            static fn(string $left, string $right): int => strcmp($right, $left),
-        );
-
-        $rolledBack = [];
-
-        foreach ($selected as $id => $migration) {
-            $transactional = $driver !== 'mysql';
-
-            try {
-                if ($transactional) {
-                    $pdo->beginTransaction();
-                }
-
-                $migration->down($pdo, $driver);
-
-                $statement = $pdo->prepare(
-                    'DELETE FROM churchcms_migrations WHERE migration_id = :id'
-                );
-                $statement->execute(['id' => $id]);
-
-                if ($transactional) {
-                    $pdo->commit();
-                }
-
-                $rolledBack[] = $id;
-            } catch (Throwable $e) {
-                if ($pdo->inTransaction()) {
-                    $pdo->rollBack();
-                }
-
-                throw new RuntimeException("Не удалось откатить миграцию: {$id}", 0, $e);
-            }
+        if ($reverse) {
+            krsort($selected, SORT_STRING);
+        } else {
+            ksort($selected, SORT_STRING);
         }
 
-        return $rolledBack;
+        return array_values($selected);
     }
 
-    /**
-     * @return list<Migration>
-     */
+    /** @return list<Migration> */
     private function discover(): array
     {
         $paths = [];
@@ -380,16 +182,22 @@ final class MigrationRunner
 
             $migration = require $file;
             if (!$migration instanceof Migration) {
-                throw new RuntimeException("Migration file must return Migration: {$file}");
+                throw new RuntimeException(
+                    "Файл миграции должен возвращать объект Migration: {$file}",
+                );
             }
 
             $id = $migration->id();
             if (preg_match('/^[0-9]{8}_[0-9]{6}_[a-z0-9_]{1,80}$/D', $id) !== 1) {
-                throw new RuntimeException("Invalid migration id: {$id}");
+                throw new RuntimeException(
+                    "Некорректный идентификатор миграции: {$id}",
+                );
             }
 
             if (isset($ids[$id])) {
-                throw new RuntimeException("Duplicate migration id: {$id}");
+                throw new RuntimeException(
+                    "Повторяется идентификатор миграции: {$id}",
+                );
             }
 
             $ids[$id] = true;
@@ -398,48 +206,10 @@ final class MigrationRunner
 
         usort(
             $migrations,
-            static fn(Migration $a, Migration $b): int => strcmp($a->id(), $b->id()),
+            static fn(Migration $left, Migration $right): int =>
+                strcmp($left->id(), $right->id()),
         );
 
         return $migrations;
-    }
-
-    private function ensureTable(PDO $pdo, string $driver): void
-    {
-        $sql = match ($driver) {
-            'pgsql' => <<<'SQL'
-CREATE TABLE IF NOT EXISTS churchcms_migrations (
-    migration_id VARCHAR(128) PRIMARY KEY,
-    applied_at TIMESTAMP NOT NULL
-)
-SQL,
-            'mysql' => <<<'SQL'
-CREATE TABLE IF NOT EXISTS churchcms_migrations (
-    migration_id VARCHAR(128) PRIMARY KEY,
-    applied_at DATETIME NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-SQL,
-            default => throw new RuntimeException("Unsupported migration driver: {$driver}"),
-        };
-
-        $pdo->exec($sql);
-    }
-
-    /**
-     * @return array<string,true>
-     */
-    private function applied(PDO $pdo): array
-    {
-        $rows = $pdo->query('SELECT migration_id FROM churchcms_migrations ORDER BY migration_id')->fetchAll();
-        $result = [];
-
-        foreach ($rows as $row) {
-            $id = (string) ($row['migration_id'] ?? '');
-            if ($id !== '') {
-                $result[$id] = true;
-            }
-        }
-
-        return $result;
     }
 }

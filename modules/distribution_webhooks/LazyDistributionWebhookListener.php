@@ -4,12 +4,21 @@ declare(strict_types=1);
 
 namespace ChurchCMS\Modules\DistributionWebhooks;
 
+use Closure;
 use ChurchCMS\Core\Config;
-use ChurchCMS\Core\DatabaseManager;
 use ChurchCMS\Core\DistributionEventListener;
+use ChurchCMS\Modules\Publications\PublicationStore;
 
 final class LazyDistributionWebhookListener implements DistributionEventListener
 {
+    private ?PublicationStore $publications = null;
+
+    /** @param Closure(): PublicationStore $publicationStoreFactory */
+    public function __construct(
+        private readonly Closure $publicationStoreFactory,
+    ) {
+    }
+
     /** @param array<string,mixed> $payload */
     public function enqueue(string $eventType, array $payload): void
     {
@@ -18,46 +27,40 @@ final class LazyDistributionWebhookListener implements DistributionEventListener
             return;
         }
 
-        $pdo = DatabaseManager::getInstance()->connection();
-        $statement = $pdo->prepare(
-            'SELECT public_id, site_key, owner_organization_public_id, type, status, '
-            . 'slug, title, excerpt, published_at, updated_at '
-            . 'FROM publications WHERE public_id = :public_id LIMIT 1'
-        );
-        $statement->execute([':public_id' => $publicId]);
-        $publication = $statement->fetch();
-        if (!is_array($publication)) {
+        $publication = $this->publicationStore()->findByPublicIdAnySite($publicId);
+        if ($publication === null) {
             return;
         }
 
-        $siteKey = (string) $publication['site_key'];
+        $siteKey = $publication->siteKey;
         $eventPayload = [
-            'public_id' => (string) $publication['public_id'],
+            'public_id' => $publication->publicId,
             'site_key' => $siteKey,
-            'type' => (string) $publication['type'],
-            'status' => (string) $publication['status'],
-            'slug' => (string) $publication['slug'],
-            'title' => (string) $publication['title'],
-            'excerpt' => (string) $publication['excerpt'],
-            'published_at' => $publication['published_at'] !== null
-                ? (string) $publication['published_at']
-                : null,
-            'updated_at' => (string) $publication['updated_at'],
-            'organization_owner_id' => $publication['owner_organization_public_id'] !== null
-                ? (string) $publication['owner_organization_public_id']
-                : null,
+            'type' => $publication->type->value,
+            'status' => $publication->status->value,
+            'slug' => $publication->slug,
+            'title' => $publication->title,
+            'excerpt' => $publication->excerpt,
+            'published_at' => $publication->publishedAt?->format('Y-m-d H:i:s'),
+            'updated_at' => $publication->updatedAt->format('Y-m-d H:i:s'),
+            'organization_owner_id' => $publication->ownerOrganizationPublicId,
         ];
 
         $siteUrl = rtrim((string) Config::get('syndication.site_url', ''), '/');
         if ($siteUrl !== '') {
             $eventPayload['canonical_url'] = $siteUrl
                 . '/publications/'
-                . rawurlencode((string) $publication['slug']);
+                . rawurlencode($publication->slug);
         }
 
         DistributionWebhookService::fromDatabase($siteKey)->enqueue(
             $eventType,
             $eventPayload,
         );
+    }
+
+    private function publicationStore(): PublicationStore
+    {
+        return $this->publications ??= ($this->publicationStoreFactory)();
     }
 }
