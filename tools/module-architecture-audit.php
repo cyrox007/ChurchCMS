@@ -69,7 +69,6 @@ function nativeStorageReferences(string $source): array
  */
 function storageDependencyReferences(string $source): array
 {
-    $references = [];
     $native = nativeStorageReferences($source);
     $usesPdo = array_filter(
         $native,
@@ -77,36 +76,14 @@ function storageDependencyReferences(string $source): array
             || $name === 'pdoexception'
             || str_starts_with($name, 'pdo\\'),
     ) !== [];
-
-    $tokens = token_get_all($source);
     $usesDatabaseManager = false;
+    $usesSql = false;
     $usesSqlApi = false;
-    $usesSqlText = false;
-    $usesTransactionApi = false;
-    $sqlMethods = [
-        'prepare',
-        'query',
-        'exec',
-        'begintransaction',
-        'commit',
-        'rollback',
-        'intransaction',
-        'lastinsertid',
-        'quote',
-    ];
-    $transactionMethods = [
-        'begintransaction',
-        'commit',
-        'rollback',
-        'intransaction',
-    ];
+    $usesTransaction = false;
+    $tokens = token_get_all($source);
 
     foreach ($tokens as $index => $token) {
-        if (!is_array($token)) {
-            continue;
-        }
-
-        if (in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true)) {
+        if (!is_array($token) || in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true)) {
             continue;
         }
 
@@ -123,7 +100,7 @@ function storageDependencyReferences(string $source): array
                 '/^(?:SELECT\s+|INSERT\s+INTO\b|UPDATE\s+[A-Za-z_\x60"]|DELETE\s+FROM\b|CREATE\s+(?:TEMPORARY\s+)?TABLE\b|ALTER\s+TABLE\b|DROP\s+TABLE\b|SHOW\s+(?:TABLES|GRANTS|DATABASES|VARIABLES)\b|WITH\s+[A-Za-z_][A-Za-z0-9_]*\s+AS\b|REPLACE\s+INTO\b|TRUNCATE\s+TABLE\b|PRAGMA\b|LOCK\s+TABLES\b)/i',
                 $literal,
             ) === 1) {
-                $usesSqlText = true;
+                $usesSql = true;
             }
         }
 
@@ -141,33 +118,34 @@ function storageDependencyReferences(string $source): array
             }
 
             $method = strtolower($candidate[1]);
-            if (in_array($method, $sqlMethods, true)) {
+            if (in_array($method, ['prepare', 'query', 'exec', 'lastinsertid', 'quote'], true)) {
                 $usesSqlApi = true;
             }
-            if (in_array($method, $transactionMethods, true)) {
-                $usesTransactionApi = true;
+            if (in_array($method, ['begintransaction', 'commit', 'rollback', 'intransaction'], true)) {
+                $usesTransaction = true;
             }
             break;
         }
     }
 
+    $references = [];
     if ($usesPdo) {
         $references[] = 'PDO';
     }
     if ($usesDatabaseManager) {
         $references[] = 'DatabaseManager';
     }
-    if ($usesSqlApi && ($usesPdo || $usesSqlText)) {
+    if ($usesSqlApi && ($usesPdo || $usesSql || $usesDatabaseManager)) {
         $references[] = 'SQL API';
     }
-    if ($usesSqlText) {
+    if ($usesSql) {
         $references[] = 'SQL-команда';
     }
-    if ($usesTransactionApi && ($usesPdo || $usesDatabaseManager)) {
+    if ($usesTransaction && ($usesPdo || $usesDatabaseManager)) {
         $references[] = 'ручная транзакция';
     }
 
-    return array_values(array_unique($references));
+    return $references;
 }
 
 /** @return list<string> */
@@ -345,18 +323,14 @@ $recordStorageDependency = static function (string $path, string $source) use (
     $storageInfrastructureFiles,
 ): void {
     $relative = str_replace('\\', '/', substr($path, strlen($root) + 1));
-    if (preg_match('#^(?:app|core|modules)/#', $relative) === 1) {
-        $applicationFileCount++;
-    }
-
-    if (str_ends_with($relative, 'Repository.php')) {
-        $repositoryCount++;
-    }
-    if (str_ends_with($relative, 'Store.php')) {
-        $storeContractCount++;
-    }
-
+    $isApplicationFile = preg_match('#^(?:app|core|modules)/#', $relative) === 1;
     $isMigration = str_contains('/' . $relative, '/migrations/');
+
+    if ($isApplicationFile) {
+        $applicationFileCount++;
+        $repositoryCount += (int) str_ends_with($relative, 'Repository.php');
+        $storeContractCount += (int) str_ends_with($relative, 'Store.php');
+    }
     if ($isMigration && str_starts_with($relative, 'modules/')) {
         $moduleMigrationCount++;
     }
@@ -368,31 +342,18 @@ $recordStorageDependency = static function (string $path, string $source) use (
 
     if ($isMigration) {
         $storageInventory['SQL-миграции'][] = $relative;
-        return;
-    }
-
-    $isAdapter = str_ends_with($relative, 'Repository.php')
-        || $relative === 'modules/migration/DatabaseVpdsImportPort.php';
-    if ($isAdapter) {
+    } elseif (
+        str_ends_with($relative, 'Repository.php')
+        || $relative === 'modules/migration/DatabaseVpdsImportPort.php'
+    ) {
         $storageInventory['SQL-адаптеры'][] = $relative . ': ' . implode(', ', $references);
-        return;
-    }
-
-    if (in_array($relative, $storageInfrastructureFiles, true)) {
+    } elseif (in_array($relative, $storageInfrastructureFiles, true)) {
         $storageInventory['SQL-инфраструктура'][] = $relative . ': ' . implode(', ', $references);
-        return;
-    }
-
-    $directSqlReferences = array_intersect(
-        $references,
-        ['PDO', 'SQL API', 'SQL-команда', 'ручная транзакция'],
-    );
-    if ($directSqlReferences === [] && in_array('DatabaseManager', $references, true)) {
+    } elseif ($references === ['DatabaseManager']) {
         $storageInventory['Только DatabaseManager'][] = $relative;
-        return;
+    } else {
+        $storageInventory['Прикладной код с PDO/SQL'][] = $relative . ': ' . implode(', ', $references);
     }
-
-    $storageInventory['Прикладной код с PDO/SQL'][] = $relative . ': ' . implode(', ', $references);
 };
 
 foreach ($files as $moduleFiles) {
