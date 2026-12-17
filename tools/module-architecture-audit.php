@@ -427,7 +427,7 @@ check(
     'Общий координатор миграций не делегирует выполнение адаптеру.',
 );
 
-$saints = $modules['saints'];$saints = $modules['saints'];
+$saints = $modules['saints'];
 $organizations = $modules['organizations'];
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationAccessService') === [], 'Публичный контракт ошибочно запрещён.');
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationRepository') !== [], 'Прямой доступ к чужому репозиторию ошибочно разрешён.');
