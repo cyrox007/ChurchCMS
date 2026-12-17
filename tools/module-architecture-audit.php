@@ -71,7 +71,12 @@ function storageDependencyReferences(string $source): array
 {
     $references = [];
     $native = nativeStorageReferences($source);
-    $usesPdo = array_intersect($native, ['pdo', 'pdoexception']) !== [];
+    $usesPdo = array_filter(
+        $native,
+        static fn(string $name): bool => $name === 'pdo'
+            || $name === 'pdoexception'
+            || str_starts_with($name, 'pdo\\'),
+    ) !== [];
 
     $tokens = token_get_all($source);
     $usesDatabaseManager = false;
@@ -115,7 +120,7 @@ function storageDependencyReferences(string $source): array
         if (in_array($token[0], [T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE], true)) {
             $literal = ltrim($token[1], " \t\n\r\0\x0B'\"");
             if (preg_match(
-                '/^(?:SELECT\s+|INSERT\s+INTO\b|UPDATE\s+[A-Za-z_"]|DELETE\s+FROM\b|CREATE\s+(?:TEMPORARY\s+)?TABLE\b|ALTER\s+TABLE\b|DROP\s+TABLE\b|SHOW\s+(?:TABLES|GRANTS|DATABASES|VARIABLES)\b|WITH\s+[A-Za-z_][A-Za-z0-9_]*\s+AS\b|REPLACE\s+INTO\b|TRUNCATE\s+TABLE\b|PRAGMA\b|LOCK\s+TABLES\b)/i',
+                '/^(?:SELECT\s+|INSERT\s+INTO\b|UPDATE\s+[A-Za-z_\x60"]|DELETE\s+FROM\b|CREATE\s+(?:TEMPORARY\s+)?TABLE\b|ALTER\s+TABLE\b|DROP\s+TABLE\b|SHOW\s+(?:TABLES|GRANTS|DATABASES|VARIABLES)\b|WITH\s+[A-Za-z_][A-Za-z0-9_]*\s+AS\b|REPLACE\s+INTO\b|TRUNCATE\s+TABLE\b|PRAGMA\b|LOCK\s+TABLES\b)/i',
                 $literal,
             ) === 1) {
                 $usesSqlText = true;
@@ -152,7 +157,7 @@ function storageDependencyReferences(string $source): array
     if ($usesDatabaseManager) {
         $references[] = 'DatabaseManager';
     }
-    if ($usesSqlApi && ($usesPdo || $usesSqlText)) {
+    if ($usesSqlApi && ($usesPdo || $usesSqlText || $usesDatabaseManager)) {
         $references[] = 'SQL API';
     }
     if ($usesSqlText) {
@@ -340,7 +345,9 @@ $recordStorageDependency = static function (string $path, string $source) use (
     $storageInfrastructureFiles,
 ): void {
     $relative = str_replace('\\', '/', substr($path, strlen($root) + 1));
-    $applicationFileCount++;
+    if (preg_match('#^(?:app|core|modules)/#', $relative) === 1) {
+        $applicationFileCount++;
+    }
 
     if (str_ends_with($relative, 'Repository.php')) {
         $repositoryCount++;
@@ -349,16 +356,18 @@ $recordStorageDependency = static function (string $path, string $source) use (
         $storeContractCount++;
     }
 
+    $isMigration = str_contains('/' . $relative, '/migrations/');
+    if ($isMigration && str_starts_with($relative, 'modules/')) {
+        $moduleMigrationCount++;
+    }
+
     $references = storageDependencyReferences($source);
     if ($references === []) {
         return;
     }
 
-    if (str_contains('/' . $relative, '/migrations/')) {
+    if ($isMigration) {
         $storageInventory['SQL-миграции'][] = $relative;
-        if (str_starts_with($relative, 'modules/')) {
-            $moduleMigrationCount++;
-        }
         return;
     }
 
@@ -475,7 +484,8 @@ check(
     'Не выделена ссылка на конкретный DatabaseManager.',
 );
 check(
-    storageDependencyReferences('<?php // PDO SELECT FROM records $xpath->query("//entry");') === [],
+    storageDependencyReferences('<?php // PDO SELECT FROM records
+$xpath->query("//entry");') === [],
     'Комментарий или обычный XPath query ошибочно принят за SQL-зависимость.',
 );
 
