@@ -4,33 +4,31 @@ declare(strict_types=1);
 
 namespace ChurchCMS\Modules\Documents;
 
-use ChurchCMS\Core\DatabaseManager;
+use ChurchCMS\Core\StorageRuntime;
 use ChurchCMS\Core\Uuid;
-use ChurchCMS\Modules\Organizations\OrganizationRepository;
+use ChurchCMS\Modules\Organizations\OrganizationStore;
 use ChurchCMS\Modules\Organizations\OrganizationUnit;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
-use PDO;
-use Throwable;
 
 final class DocumentService
 {
-    private DocumentRepository $documents;
-    private OrganizationRepository $organizations;
-
-    public function __construct(private readonly PDO $pdo)
-    {
-        $this->documents = new DocumentRepository($pdo);
-        $this->organizations = new OrganizationRepository($pdo);
+    public function __construct(
+        private readonly DocumentStore $documents,
+        private readonly OrganizationStore $organizations,
+        private readonly DocumentCategoryStore $categories,
+        private readonly DocumentPartnerTombstoneStore $tombstones,
+        private readonly StorageRuntime $storage,
+    ) {
     }
 
     public static function fromDatabase(): self
     {
-        return new self(
-            DatabaseManager::getInstance()->connection(),
-        );
+        return DocumentStorageFactory::documentService();
     }
+
+
 
     public function createDraft(
         string $title,
@@ -42,98 +40,67 @@ final class DocumentService
         string $summary = '',
         array $categoryNames = [],
     ): string {
+        return $this->storage->atomic(fn(): string =>
+            $this->createDraftWithinAtomic(
+                $title,
+                $ownerOrganizationPublicId,
+                $siteKey,
+                $documentType,
+                $documentNumber,
+                $issuedOn,
+                $summary,
+                $categoryNames,
+            )
+        );
+    }
+
+    /** Вызывается только внутри общей StorageRuntime::atomic-операции. */
+    public function createDraftWithinAtomic(
+        string $title,
+        ?string $ownerOrganizationPublicId = null,
+        string $siteKey = 'default',
+        string $documentType = 'document',
+        ?string $documentNumber = null,
+        ?string $issuedOn = null,
+        string $summary = '',
+        array $categoryNames = [],
+    ): string {
         $siteKey = self::siteKey($siteKey);
-        $owner = $this->resolveOrganization(
-            $ownerOrganizationPublicId,
-            $siteKey,
-        );
-        $title = self::requiredText(
-            $title,
-            255,
-            'Название документа обязательно.',
-        );
-        $documentType = self::machineKey(
-            $documentType,
-            'Некорректный тип документа.',
-        );
-        $documentNumber = self::optionalText(
-            $documentNumber,
-            120,
-            'Номер документа слишком длинный.',
-        );
+        $owner = $this->resolveOrganization($ownerOrganizationPublicId, $siteKey);
+        $title = self::requiredText($title, 255, 'Название документа обязательно.');
+        $documentType = self::machineKey($documentType, 'Некорректный тип документа.');
+        $documentNumber = self::optionalText($documentNumber, 120, 'Номер документа слишком длинный.');
         $issuedOn = self::date($issuedOn);
-        $summary = self::text(
-            $summary,
-            4000,
-            'Краткое описание документа слишком длинное.',
-        );
+        $summary = self::text($summary, 4000, 'Краткое описание документа слишком длинное.');
 
         $publicId = Uuid::v4();
         $now = gmdate('Y-m-d H:i:s');
 
-        $statement = $this->pdo->prepare(
-            'INSERT INTO documents (
-                public_id,
-                site_key,
-                owner_organization_public_id,
-                status,
-                visibility,
-                title,
-                document_type,
-                document_number,
-                issued_on,
-                summary,
-                created_at,
-                updated_at
-             ) VALUES (
-                :public_id,
-                :site_key,
-                :owner_organization_public_id,
-                :status,
-                :visibility,
-                :title,
-                :document_type,
-                :document_number,
-                :issued_on,
-                :summary,
-                :created_at,
-                :updated_at
-             )'
-        );
-        $statement->execute([
-            'public_id' => $publicId,
-            'site_key' => $siteKey,
-            'owner_organization_public_id' => $owner->publicId,
+        $this->documents->create([
+            'publicId' => $publicId,
+            'siteKey' => $siteKey,
+            'ownerOrganizationPublicId' => $owner->publicId,
             'status' => 'draft',
             'visibility' => 'private',
             'title' => $title,
-            'document_type' => $documentType,
-            'document_number' => $documentNumber,
-            'issued_on' => $issuedOn,
+            'documentType' => $documentType,
+            'documentNumber' => $documentNumber,
+            'issuedOn' => $issuedOn,
             'summary' => $summary,
-            'created_at' => $now,
-            'updated_at' => $now,
+            'createdAt' => $now,
+            'updatedAt' => $now,
         ]);
 
-        $document = $this->documents->findByPublicId(
-            $publicId,
-            $siteKey,
-        );
-
+        $document = $this->documents->findByPublicId($publicId, $siteKey);
         if ($document === null) {
-            throw new InvalidArgumentException(
-                'Созданный документ не найден.'
-            );
+            throw new InvalidArgumentException('Созданный документ не найден.');
         }
 
-        (new DocumentCategoryService($this->pdo))
-            ->replaceForDocument(
-                $document->id,
-                $siteKey,
-                DocumentCategoryService::fromNames(
-                    $categoryNames,
-                ),
-            );
+        $this->categories->replaceForDocument(
+            $document->id,
+            $siteKey,
+            DocumentCategoryService::fromNames($categoryNames),
+        );
 
         return $publicId;
     }
@@ -148,66 +115,52 @@ final class DocumentService
         string $siteKey = 'default',
         array $categoryNames = [],
     ): void {
-        $siteKey = self::siteKey($siteKey);
-        $document = $this->documents->findByPublicId(
-            trim($documentPublicId),
-            $siteKey,
+        $this->storage->atomic(fn() =>
+            $this->updateDetailsWithinAtomic(
+                $documentPublicId,
+                $title,
+                $documentType,
+                $documentNumber,
+                $issuedOn,
+                $summary,
+                $siteKey,
+                $categoryNames,
+            )
         );
+    }
 
-        if (
-            $document === null
-            || $document->status === 'archived'
-        ) {
-            throw new InvalidArgumentException(
-                'Документ недоступен для редактирования.'
-            );
+    /** Вызывается только внутри общей StorageRuntime::atomic-операции. */
+    public function updateDetailsWithinAtomic(
+        string $documentPublicId,
+        string $title,
+        string $documentType,
+        ?string $documentNumber,
+        ?string $issuedOn,
+        string $summary,
+        string $siteKey = 'default',
+        array $categoryNames = [],
+    ): void {
+        $siteKey = self::siteKey($siteKey);
+        $document = $this->documents->findByPublicId(trim($documentPublicId), $siteKey);
+
+        if ($document === null || $document->status === 'archived') {
+            throw new InvalidArgumentException('Документ недоступен для редактирования.');
         }
 
-        $statement = $this->pdo->prepare(
-            'UPDATE documents
-             SET title = :title,
-                 document_type = :document_type,
-                 document_number = :document_number,
-                 issued_on = :issued_on,
-                 summary = :summary,
-                 updated_at = :updated_at
-             WHERE public_id = :public_id
-               AND site_key = :site_key'
-        );
-        $statement->execute([
-            'title' => self::requiredText(
-                $title,
-                255,
-                'Название документа обязательно.',
-            ),
-            'document_type' => self::machineKey(
-                $documentType,
-                'Некорректный тип документа.',
-            ),
-            'document_number' => self::optionalText(
-                $documentNumber,
-                120,
-                'Номер документа слишком длинный.',
-            ),
-            'issued_on' => self::date($issuedOn),
-            'summary' => self::text(
-                $summary,
-                4000,
-                'Краткое описание документа слишком длинное.',
-            ),
-            'updated_at' => gmdate('Y-m-d H:i:s'),
-            'public_id' => $document->publicId,
-            'site_key' => $siteKey,
+        $this->documents->updateDetails($document, [
+            'title' => self::requiredText($title, 255, 'Название документа обязательно.'),
+            'documentType' => self::machineKey($documentType, 'Некорректный тип документа.'),
+            'documentNumber' => self::optionalText($documentNumber, 120, 'Номер документа слишком длинный.'),
+            'issuedOn' => self::date($issuedOn),
+            'summary' => self::text($summary, 4000, 'Краткое описание документа слишком длинное.'),
+            'updatedAt' => gmdate('Y-m-d H:i:s'),
         ]);
 
-        (new DocumentCategoryService($this->pdo))
-            ->replaceForDocument(
-                $document->id,
-                $siteKey,
-                DocumentCategoryService::fromNames(
-                    $categoryNames,
-                ),
-            );
+        $this->categories->replaceForDocument(
+            $document->id,
+            $siteKey,
+            DocumentCategoryService::fromNames($categoryNames),
+        );
     }
 
     public function assignOrganizationOwner(
@@ -216,36 +169,20 @@ final class DocumentService
         string $siteKey = 'default',
     ): void {
         $siteKey = self::siteKey($siteKey);
-        $document = $this->documents->findByPublicId(
-            $documentPublicId,
-            $siteKey,
-        );
-
+        $document = $this->documents->findByPublicId($documentPublicId, $siteKey);
         if ($document === null) {
-            throw new InvalidArgumentException(
-                'Документ не найден.'
-            );
+            throw new InvalidArgumentException('Документ не найден.');
         }
 
-        $organization = $this->resolveOrganization(
-            $organizationPublicId,
-            $siteKey,
+        $organization = $this->resolveOrganization($organizationPublicId, $siteKey);
+        $this->documents->assignOrganizationOwner(
+            $document,
+            $organization->publicId,
+            gmdate('Y-m-d H:i:s'),
         );
-
-        $statement = $this->pdo->prepare(
-            'UPDATE documents
-             SET owner_organization_public_id = :organization_id,
-                 updated_at = :updated_at
-             WHERE public_id = :public_id
-               AND site_key = :site_key'
-        );
-        $statement->execute([
-            'organization_id' => $organization->publicId,
-            'updated_at' => gmdate('Y-m-d H:i:s'),
-            'public_id' => $document->publicId,
-            'site_key' => $siteKey,
-        ]);
     }
+
+
 
     public function publish(
         string $documentPublicId,
@@ -357,68 +294,35 @@ final class DocumentService
         ?string $leaveReason = null,
     ): void {
         $wasFederated = self::isFederated($document);
-        $willBeFederated =
-            $status === 'published'
-            && $visibility === 'federated';
-        $ownsTransaction = !$this->pdo->inTransaction();
+        $willBeFederated = $status === 'published' && $visibility === 'federated';
 
-        if ($ownsTransaction) {
-            $this->pdo->beginTransaction();
-        }
-
-        try {
-            $updatedAt = new DateTimeImmutable(
-                'now',
-                new DateTimeZone('UTC'),
-            );
-            $tombstones = new DocumentPartnerTombstoneRepository(
-                $this->pdo,
-            );
+        $this->storage->atomic(function () use (
+            $document,
+            $status,
+            $visibility,
+            $leaveReason,
+            $wasFederated,
+            $willBeFederated,
+        ): void {
+            $updatedAt = new DateTimeImmutable('now', new DateTimeZone('UTC'));
 
             if ($wasFederated && !$willBeFederated) {
-                $tombstones->record(
-                    $document,
-                    $leaveReason ?? 'withdrawn',
-                    $updatedAt,
-                );
+                $this->tombstones->record($document, $leaveReason ?? 'withdrawn', $updatedAt);
             }
-
             if (!$wasFederated && $willBeFederated) {
-                $tombstones->clear($document);
+                $this->tombstones->clear($document);
             }
 
-            $statement = $this->pdo->prepare(
-                'UPDATE documents
-                 SET status = :status,
-                     visibility = :visibility,
-                     updated_at = :updated_at
-                 WHERE public_id = :public_id
-                   AND site_key = :site_key'
+            $this->documents->updateState(
+                $document,
+                $status,
+                $visibility,
+                $updatedAt->format('Y-m-d H:i:s'),
             );
-            $statement->execute([
-                'status' => $status,
-                'visibility' => $visibility,
-                'updated_at' => $updatedAt->format(
-                    'Y-m-d H:i:s',
-                ),
-                'public_id' => $document->publicId,
-                'site_key' => $document->siteKey,
-            ]);
-
-            if ($ownsTransaction) {
-                $this->pdo->commit();
-            }
-        } catch (Throwable $error) {
-            if (
-                $ownsTransaction
-                && $this->pdo->inTransaction()
-            ) {
-                $this->pdo->rollBack();
-            }
-
-            throw $error;
-        }
+        });
     }
+
+
 
     private static function isFederated(
         DocumentRecord $document,
