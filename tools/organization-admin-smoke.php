@@ -265,7 +265,7 @@ $pdo->prepare(
     'permission_id' => (int) $permissionId,
 ]);
 
-$authorization = new AuthorizationService($pdo);
+$authorization = AuthorizationService::fromDatabase();
 
 if (
     !$authorization->hasPermission(

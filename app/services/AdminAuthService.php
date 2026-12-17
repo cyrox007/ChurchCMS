@@ -4,21 +4,22 @@ declare(strict_types=1);
 
 namespace ChurchCMS\App\Services;
 
+use ChurchCMS\Core\AdminUserRepository;
+use ChurchCMS\Core\AdminUserStore;
 use ChurchCMS\Core\Csrf;
-use ChurchCMS\Core\DatabaseManager;
 use ChurchCMS\Core\Request;
 use ChurchCMS\Core\SessionSecurity;
-use PDO;
 
 final class AdminAuthService
 {
-    public function __construct(private readonly PDO $pdo)
-    {
+    public function __construct(
+        private readonly AdminUserStore $users,
+    ) {
     }
 
     public static function fromDatabase(): self
     {
-        return new self(DatabaseManager::getInstance()->connection());
+        return new self(AdminUserRepository::fromDatabase());
     }
 
     /**
@@ -31,14 +32,7 @@ final class AdminAuthService
             return null;
         }
 
-        $statement = $this->pdo->prepare(
-            'SELECT id, public_id, username, password_hash, display_name, email, status, auth_version
-             FROM admin_users
-             WHERE username = :username
-             LIMIT 1'
-        );
-        $statement->execute(['username' => $username]);
-        $user = $statement->fetch();
+        $user = $this->users->findByUsername($username);
 
         if (
             !is_array($user)
@@ -49,14 +43,11 @@ final class AdminAuthService
         }
 
         if (password_needs_rehash((string) $user['password_hash'], PASSWORD_DEFAULT)) {
-            $rehash = $this->pdo->prepare(
-                'UPDATE admin_users SET password_hash = :password_hash, updated_at = :updated_at WHERE id = :id'
+            $this->users->updatePasswordHash(
+                (int) $user['id'],
+                password_hash($password, PASSWORD_DEFAULT),
+                gmdate('Y-m-d H:i:s'),
             );
-            $rehash->execute([
-                'password_hash' => password_hash($password, PASSWORD_DEFAULT),
-                'updated_at' => gmdate('Y-m-d H:i:s'),
-                'id' => (int) $user['id'],
-            ]);
         }
 
         SessionSecurity::regenerate();
@@ -67,15 +58,8 @@ final class AdminAuthService
         $request->setSession('admin_authenticated_at', time());
         Csrf::rotate();
 
-        $login = $this->pdo->prepare(
-            'UPDATE admin_users SET last_login_at = :last_login_at, updated_at = :updated_at WHERE id = :id'
-        );
         $now = gmdate('Y-m-d H:i:s');
-        $login->execute([
-            'last_login_at' => $now,
-            'updated_at' => $now,
-            'id' => (int) $user['id'],
-        ]);
+        $this->users->recordLogin((int) $user['id'], $now);
 
         return [
             'id' => (int) $user['id'],
@@ -100,14 +84,7 @@ final class AdminAuthService
             return null;
         }
 
-        $statement = $this->pdo->prepare(
-            'SELECT id, public_id, username, display_name, email, status, auth_version
-             FROM admin_users
-             WHERE id = :id
-             LIMIT 1'
-        );
-        $statement->execute(['id' => $id]);
-        $user = $statement->fetch();
+        $user = $this->users->findById($id);
 
         if (!is_array($user) || (string) $user['status'] !== 'active') {
             return null;
@@ -164,14 +141,7 @@ final class AdminAuthService
             );
         }
 
-        $statement = $this->pdo->prepare(
-            'SELECT password_hash, auth_version
-             FROM admin_users
-             WHERE id = :id
-             LIMIT 1'
-        );
-        $statement->execute(['id' => $user['id']]);
-        $credentials = $statement->fetch();
+        $credentials = $this->users->findCredentials((int) $user['id']);
 
         if (
             !is_array($credentials)
@@ -211,19 +181,12 @@ final class AdminAuthService
             );
         }
 
-        $update = $this->pdo->prepare(
-            'UPDATE admin_users
-             SET password_hash = :password_hash,
-                 auth_version = :auth_version,
-                 updated_at = :updated_at
-             WHERE id = :id'
+        $this->users->updatePassword(
+            (int) $user['id'],
+            $passwordHash,
+            $newVersion,
+            gmdate('Y-m-d H:i:s'),
         );
-        $update->execute([
-            'password_hash' => $passwordHash,
-            'auth_version' => $newVersion,
-            'updated_at' => gmdate('Y-m-d H:i:s'),
-            'id' => $user['id'],
-        ]);
 
         SessionSecurity::regenerate();
         $request->setSession('admin_auth_version', $newVersion);

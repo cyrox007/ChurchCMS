@@ -257,7 +257,10 @@ jobs:
               exit(1);
           }
 
-          $expected = (new \ChurchCMS\Core\MigrationRunner($database, CHURCHCMS_ROOT))->validate();
+          $expected = (new \ChurchCMS\Core\MigrationRunner(
+              new \ChurchCMS\Core\SqlMigrationExecutor($database),
+              CHURCHCMS_ROOT,
+          ))->validate();
           $applied = $pdo->query("SELECT migration_id FROM churchcms_migrations ORDER BY migration_id")->fetchAll(PDO::FETCH_COLUMN);
 
           if ($applied !== $expected) {

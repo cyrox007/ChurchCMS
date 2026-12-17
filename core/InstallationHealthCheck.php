@@ -77,7 +77,7 @@ final class InstallationHealthCheck
     private function migrationsValid(): bool
     {
         try {
-            (new MigrationRunner($this->database, $this->root))->validate();
+            (new MigrationRunner(new SqlMigrationExecutor($this->database), $this->root))->validate();
             return true;
         } catch (Throwable) {
             return false;
