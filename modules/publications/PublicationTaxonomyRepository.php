@@ -10,7 +10,7 @@ use ChurchCMS\Core\Uuid;
 use PDO;
 use RuntimeException;
 
-final class PublicationTaxonomyRepository
+final class PublicationTaxonomyRepository implements PublicationTaxonomyStore
 {
     public function __construct(private readonly PDO $pdo)
     {

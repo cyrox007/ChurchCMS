@@ -19,6 +19,7 @@ on:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'modules/publications/PublicationPartnerTombstoneRepository.php'
       - 'modules/publications/PublicationPartnerTombstoneApiResource.php'

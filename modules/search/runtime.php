@@ -12,6 +12,8 @@ use ChurchCMS\Modules\Search\SearchPublicController;
 
 $moduleRoot = __DIR__;
 foreach ([
+    'PublicSearchStore.php',
+    'PublicSearchRepository.php',
     'PublicSearchService.php',
     'SearchPublicController.php',
     'SearchPublicApiController.php',

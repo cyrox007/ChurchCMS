@@ -16,6 +16,11 @@ on:
       - 'modules/pages/runtime.php'
       - 'modules/publications/PublicationRevisionService.php'
       - 'modules/publications/PublicationService.php'
+      - 'modules/publications/PublicationRepository.php'
+      - 'modules/publications/PublicationTaxonomyRepository.php'
+      - 'modules/publications/PublicationTaxonomyService.php'
+      - 'modules/publications/PublicationStore.php'
+      - 'modules/publications/PublicationTaxonomyStore.php'
       - 'modules/publications/PublicationsAdminController.php'
       - 'modules/publications/runtime.php'
       - 'themes/default/templates/admin/pages/editor.php'
@@ -27,6 +32,7 @@ on:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'database/migrations/20260930_130000_create_content_revisions.php'
       - 'core/ContentRevision.php'
@@ -38,6 +44,11 @@ on:
       - 'modules/pages/runtime.php'
       - 'modules/publications/PublicationRevisionService.php'
       - 'modules/publications/PublicationService.php'
+      - 'modules/publications/PublicationRepository.php'
+      - 'modules/publications/PublicationTaxonomyRepository.php'
+      - 'modules/publications/PublicationTaxonomyService.php'
+      - 'modules/publications/PublicationStore.php'
+      - 'modules/publications/PublicationTaxonomyStore.php'
       - 'modules/publications/PublicationsAdminController.php'
       - 'modules/publications/runtime.php'
       - 'themes/default/templates/admin/pages/editor.php'
