@@ -9,6 +9,21 @@ use ChurchCMS\Core\Migration;
 use ChurchCMS\Core\MigrationExecutor;
 use ChurchCMS\Core\MigrationRunner;
 use ChurchCMS\Core\ReversibleMigration;
+use ChurchCMS\Core\AdminUserStore;
+use ChurchCMS\Core\AdminAuthorizationStore;
+use ChurchCMS\Core\AdminPasswordResetStore;
+use ChurchCMS\Core\AuditLog;
+use ChurchCMS\Core\AuditLogStore;
+use ChurchCMS\Core\DistributionEventListener;
+use ChurchCMS\Core\DistributionEventRegistry;
+use ChurchCMS\Core\Config;
+use ChurchCMS\Core\Request;
+use ChurchCMS\Core\SessionSecurity;
+use ChurchCMS\App\Services\AdminAuthService;
+use ChurchCMS\App\Services\AuthorizationService;
+use ChurchCMS\App\Services\AdminPasswordResetService;
+use ChurchCMS\App\Services\PasswordResetMessage;
+use ChurchCMS\App\Services\PasswordResetTransport;
 
 $root = dirname(__DIR__);
 require_once $root . '/core/DatabaseBackend.php';
@@ -19,6 +34,22 @@ require_once $root . '/core/ReversibleMigration.php';
 require_once $root . '/core/MigrationExecutor.php';
 require_once $root . '/core/StorageMigrations.php';
 require_once $root . '/core/MigrationRunner.php';
+require_once $root . '/core/Config.php';
+require_once $root . '/core/SessionSecurity.php';
+require_once $root . '/core/Csrf.php';
+require_once $root . '/core/Request.php';
+require_once $root . '/core/DistributionEventListener.php';
+require_once $root . '/core/DistributionEventRegistry.php';
+require_once $root . '/core/AuditLogStore.php';
+require_once $root . '/core/AuditLog.php';
+require_once $root . '/core/AdminUserStore.php';
+require_once $root . '/core/AdminAuthorizationStore.php';
+require_once $root . '/core/AdminPasswordResetStore.php';
+require_once $root . '/app/services/AdminAuthService.php';
+require_once $root . '/app/services/AuthorizationService.php';
+require_once $root . '/app/services/PasswordResetMessage.php';
+require_once $root . '/app/services/PasswordResetTransport.php';
+require_once $root . '/app/services/AdminPasswordResetService.php';
 
 function verify(bool $condition, string $message): void
 {
@@ -36,6 +67,732 @@ function denied(callable $action, string $message): void
     }
     throw new RuntimeException($message);
 }
+
+$authSessionDirectory = sys_get_temp_dir() . '/churchcms-admin-auth-' . bin2hex(random_bytes(6));
+mkdir($authSessionDirectory, 0700, true);
+$previousSessionPath = session_save_path();
+session_save_path($authSessionDirectory);
+Config::load($root . '/config/app.php');
+SessionSecurity::configure();
+
+try {
+    $oldPassword = 'Auth-store-smoke-123';
+    $initialHash = password_hash(
+        $oldPassword,
+        PASSWORD_BCRYPT,
+        ['cost' => 4],
+    );
+
+    $memoryAdminUsers = new class($initialHash) implements AdminUserStore {
+        public array $user;
+        public ?string $lastLoginAt = null;
+
+        public function __construct(string $passwordHash)
+        {
+            $this->user = [
+                'id' => 1,
+                'public_id' => '40000000-0000-4000-8000-000000000099',
+                'username' => 'auth-smoke',
+                'password_hash' => $passwordHash,
+                'display_name' => 'Проверка хранилища учётных записей',
+                'email' => null,
+                'status' => 'active',
+                'auth_version' => 1,
+            ];
+        }
+
+        public function findByUsername(string $username): ?array
+        {
+            return $this->user['username'] === $username
+                ? $this->user
+                : null;
+        }
+
+        public function findById(int $id): ?array
+        {
+            if ((int) $this->user['id'] !== $id) {
+                return null;
+            }
+
+            $user = $this->user;
+            unset($user['password_hash']);
+
+            return $user;
+        }
+
+        public function findCredentials(int $id): ?array
+        {
+            if ((int) $this->user['id'] !== $id) {
+                return null;
+            }
+
+            return [
+                'password_hash' => $this->user['password_hash'],
+                'auth_version' => $this->user['auth_version'],
+            ];
+        }
+
+        public function updatePasswordHash(
+            int $id,
+            string $passwordHash,
+            string $updatedAt,
+        ): void {
+            $this->user['password_hash'] = $passwordHash;
+            $this->user['updated_at'] = $updatedAt;
+        }
+
+        public function recordLogin(int $id, string $timestamp): void
+        {
+            $this->lastLoginAt = $timestamp;
+            $this->user['last_login_at'] = $timestamp;
+            $this->user['updated_at'] = $timestamp;
+        }
+
+        public function updatePassword(
+            int $id,
+            string $passwordHash,
+            int $authVersion,
+            string $updatedAt,
+        ): void {
+            $this->user['password_hash'] = $passwordHash;
+            $this->user['auth_version'] = $authVersion;
+            $this->user['updated_at'] = $updatedAt;
+        }
+    };
+
+    $request = new Request();
+    $auth = new AdminAuthService($memoryAdminUsers);
+    $authenticated = $auth->authenticate(
+        $request,
+        'auth-smoke',
+        $oldPassword,
+    );
+
+    verify(
+        is_array($authenticated) && (int) $authenticated['id'] === 1,
+        'Подменное хранилище не позволило выполнить вход.',
+    );
+    verify(
+        $request->session('admin_authenticated', false) === true
+            && (int) $request->session('admin_auth_version', 0) === 1,
+        'Вход не создал прежние параметры административной сессии.',
+    );
+    verify(
+        $memoryAdminUsers->user['password_hash'] !== $initialHash
+            && password_verify($oldPassword, $memoryAdminUsers->user['password_hash']),
+        'Не обновлён устаревший хеш пароля.',
+    );
+    verify(
+        $memoryAdminUsers->lastLoginAt !== null,
+        'Не записано время успешного входа.',
+    );
+    verify(
+        $auth->authenticate($request, 'auth-smoke', 'wrong-password') === null,
+        'Неверный пароль принят.',
+    );
+
+    $memoryAdminUsers->user['status'] = 'inactive';
+    verify(
+        $auth->authenticate($request, 'auth-smoke', $oldPassword) === null,
+        'Неактивная учётная запись принята.',
+    );
+    $memoryAdminUsers->user['status'] = 'active';
+
+    verify($auth->current($request) !== null, 'Текущая административная сессия не распознана.');
+    $request->setSession('admin_auth_version', 2);
+    verify($auth->current($request) === null, 'Устаревшая версия сессии не отклонена.');
+    $request->setSession('admin_auth_version', 1);
+
+    $newPassword = 'Auth-store-smoke-456';
+    verify(
+        $auth->rotatePassword(
+            $request,
+            $oldPassword,
+            $newPassword,
+            $newPassword,
+        ) === 2,
+        'Смена пароля не увеличила версию авторизации.',
+    );
+    verify(
+        (int) $memoryAdminUsers->user['auth_version'] === 2
+            && password_verify($newPassword, $memoryAdminUsers->user['password_hash'])
+            && $auth->current($request) !== null,
+        'Новое значение пароля или версия сессии не сохранены.',
+    );
+
+    $auth->logout();
+    echo "Предметный контракт учётной записи администратора проверен на подменном хранилище." . PHP_EOL;
+} finally {
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_destroy();
+    }
+    foreach (glob($authSessionDirectory . '/*') ?: [] as $sessionFile) {
+        unlink($sessionFile);
+    }
+    rmdir($authSessionDirectory);
+    if (is_string($previousSessionPath)) {
+        session_save_path($previousSessionPath);
+    }
+}
+
+$memoryAuthorization = new class implements AdminAuthorizationStore {
+    public array $calls = [];
+    public bool $permissionResult = false;
+    public ?array $scopeResult = [];
+    public array $roleResult = [];
+
+    public function hasPermission(int $userId, string $permission): bool
+    {
+        $this->calls[] = ['permission', $userId, $permission];
+
+        return $this->permissionResult;
+    }
+
+    public function permissionScopeKeys(
+        int $userId,
+        string $permission,
+        string $siteKey,
+        string $scopeType,
+    ): ?array {
+        $this->calls[] = [
+            'scope',
+            $userId,
+            $permission,
+            $siteKey,
+            $scopeType,
+        ];
+
+        return $this->scopeResult;
+    }
+
+    public function roles(int $userId): array
+    {
+        $this->calls[] = ['roles', $userId];
+
+        return $this->roleResult;
+    }
+};
+
+$authorization = new AuthorizationService($memoryAuthorization);
+verify(
+    !$authorization->hasPermission(0, 'publications.read')
+        && !$authorization->hasPermission(7, ''),
+    'Проверка разрешения приняла пустые входные данные.',
+);
+verify(
+    $memoryAuthorization->calls === [],
+    'Проверка некорректных данных обратилась к хранилищу.',
+);
+
+$memoryAuthorization->permissionResult = true;
+verify(
+    $authorization->hasPermission(7, 'publications.read'),
+    'Сервис не передал проверку разрешения хранилищу.',
+);
+
+$memoryAuthorization->scopeResult = ['org-a', 'org-z'];
+verify(
+    $authorization->permissionScopeKeys(
+        7,
+        ' publications.edit ',
+        ' default ',
+        ' organization ',
+    ) === ['org-a', 'org-z'],
+    'Сервис изменил результат проверки ограниченной области.',
+);
+$lastScopeCall = $memoryAuthorization->calls[array_key_last($memoryAuthorization->calls)];
+verify(
+    $lastScopeCall === [
+        'scope',
+        7,
+        'publications.edit',
+        'default',
+        'organization',
+    ],
+    'Параметры области доступа не нормализованы перед обращением к хранилищу.',
+);
+
+$memoryAuthorization->scopeResult = null;
+verify(
+    $authorization->permissionScopeKeys(
+        7,
+        'publications.edit',
+        'default',
+        'organization',
+    ) === null,
+    'Потеряна семантика глобального разрешения.',
+);
+$memoryAuthorization->scopeResult = [];
+verify(
+    $authorization->permissionScopeKeys(
+        7,
+        'publications.edit',
+        'default',
+        'organization',
+    ) === [],
+    'Потеряна семантика отсутствия разрешения.',
+);
+
+$callsBeforeInvalidScope = count($memoryAuthorization->calls);
+verify(
+    $authorization->permissionScopeKeys(
+        7,
+        'publications.edit',
+        '',
+        'organization',
+    ) === []
+        && count($memoryAuthorization->calls) === $callsBeforeInvalidScope,
+    'Некорректная область доступа передана хранилищу.',
+);
+
+$memoryAuthorization->roleResult = ['editor'];
+verify(
+    $authorization->roles(7) === ['editor'],
+    'Список ролей не возвращён из предметного хранилища.',
+);
+echo "Предметный контракт административных разрешений проверен на подменном хранилище." . PHP_EOL;
+
+$memoryPasswordResetStore = new class implements AdminPasswordResetStore {
+    public array $calls = [];
+    public array $tokens = [];
+    public array $user = [
+        'id' => 17,
+        'email' => 'reset@example.invalid',
+        'display_name' => 'Тестовый администратор',
+        'status' => 'active',
+    ];
+    public string $passwordHash;
+    public int $authVersion = 3;
+
+    public function __construct()
+    {
+        $hash = password_hash(
+            'Current-password-123',
+            PASSWORD_BCRYPT,
+            ['cost' => 4],
+        );
+        if (!is_string($hash)) {
+            throw new RuntimeException('Не создан тестовый хеш пароля.');
+        }
+        $this->passwordHash = $hash;
+    }
+
+    public function findActiveUserByEmail(string $email): ?array
+    {
+        $this->calls[] = ['find', $email];
+
+        if (
+            $this->user['status'] !== 'active'
+            || strtolower((string) $this->user['email']) !== strtolower($email)
+        ) {
+            return null;
+        }
+
+        return [
+            'id' => $this->user['id'],
+            'display_name' => $this->user['display_name'],
+            'email' => $this->user['email'],
+        ];
+    }
+
+    public function issueToken(
+        int $userId,
+        string $tokenHash,
+        string $createdAt,
+        string $expiresAt,
+    ): void {
+        $this->calls[] = ['issue', $userId, $tokenHash];
+
+        foreach ($this->tokens as &$token) {
+            if (
+                $token['user_id'] === $userId
+                && $token['used_at'] === null
+            ) {
+                $token['used_at'] = $createdAt;
+            }
+        }
+        unset($token);
+
+        $this->tokens[$tokenHash] = [
+            'user_id' => $userId,
+            'expires_at' => $expiresAt,
+            'used_at' => null,
+        ];
+    }
+
+    public function tokenIsValid(string $tokenHash, string $now): bool
+    {
+        $token = $this->tokens[$tokenHash] ?? null;
+
+        return is_array($token)
+            && $token['used_at'] === null
+            && $token['expires_at'] > $now
+            && $this->user['status'] === 'active'
+            && (int) $token['user_id'] === (int) $this->user['id'];
+    }
+
+    public function invalidateTokenHash(
+        string $tokenHash,
+        string $usedAt,
+    ): void {
+        $this->calls[] = ['invalidate', $tokenHash];
+
+        if (isset($this->tokens[$tokenHash])) {
+            $this->tokens[$tokenHash]['used_at'] = $usedAt;
+        }
+    }
+
+    public function resetPassword(
+        string $tokenHash,
+        string $now,
+        callable $passwordHashFactory,
+    ): void {
+        $this->calls[] = ['reset', $tokenHash];
+
+        if (!$this->tokenIsValid($tokenHash, $now)) {
+            throw new InvalidArgumentException(
+                'Ссылка восстановления недействительна или истекла.'
+            );
+        }
+
+        $previousHash = $this->passwordHash;
+        $previousVersion = $this->authVersion;
+        $previousTokens = $this->tokens;
+
+        try {
+            $newHash = $passwordHashFactory($this->passwordHash);
+            if ($newHash === '') {
+                throw new RuntimeException('Пустой хеш пароля.');
+            }
+
+            $this->passwordHash = $newHash;
+            $this->authVersion = max(1, $this->authVersion + 1);
+
+            foreach ($this->tokens as &$token) {
+                if (
+                    (int) $token['user_id'] === (int) $this->user['id']
+                    && $token['used_at'] === null
+                ) {
+                    $token['used_at'] = $now;
+                }
+            }
+            unset($token);
+        } catch (Throwable $error) {
+            $this->passwordHash = $previousHash;
+            $this->authVersion = $previousVersion;
+            $this->tokens = $previousTokens;
+            throw $error;
+        }
+    }
+};
+
+$memoryPasswordResetTransport = new class implements PasswordResetTransport {
+    public array $messages = [];
+    public bool $fail = false;
+
+    public function deliver(PasswordResetMessage $message): void
+    {
+        $this->messages[] = $message;
+
+        if ($this->fail) {
+            throw new RuntimeException('Тестовый отказ доставки.');
+        }
+    }
+};
+
+$passwordReset = new AdminPasswordResetService(
+    $memoryPasswordResetStore,
+    $memoryPasswordResetTransport,
+    'https://church.example/',
+    600,
+);
+$findCallsBeforeInvalidEmail = count($memoryPasswordResetStore->calls);
+verify(
+    !$passwordReset->requestReset('не-адрес')
+        && count($memoryPasswordResetStore->calls) === $findCallsBeforeInvalidEmail,
+    'Некорректный email передан хранилищу восстановления.',
+);
+verify(
+    !$passwordReset->requestReset('unknown@example.invalid')
+        && $memoryPasswordResetTransport->messages === [],
+    'Неизвестный email получил письмо восстановления.',
+);
+verify(
+    $passwordReset->requestReset(' RESET@example.invalid '),
+    'Сервис не выпустил токен для активной учётной записи.',
+);
+
+$resetTokenFromMessage = static function (PasswordResetMessage $message): string {
+    $query = parse_url($message->resetUrl, PHP_URL_QUERY);
+    if (!is_string($query)) {
+        return '';
+    }
+    parse_str($query, $parameters);
+
+    return is_string($parameters['token'] ?? null)
+        ? $parameters['token']
+        : '';
+};
+$memoryToken = $resetTokenFromMessage(
+    $memoryPasswordResetTransport->messages[0],
+);
+$memoryTokenHash = hash('sha256', $memoryToken);
+verify(
+    preg_match('/^[A-Za-z0-9_-]{43}$/D', $memoryToken) === 1
+        && isset($memoryPasswordResetStore->tokens[$memoryTokenHash])
+        && !isset($memoryPasswordResetStore->tokens[$memoryToken]),
+    'Сервис сохранил открытый токен вместо его хеша.',
+);
+verify(
+    $passwordReset->tokenIsValid($memoryToken),
+    'Сервис не делегировал проверку токена хранилищу.',
+);
+
+$resetCallsBeforeMismatch = count($memoryPasswordResetStore->calls);
+denied(
+    fn() => $passwordReset->resetPassword(
+        $memoryToken,
+        'New-password-123',
+        'different-confirmation',
+    ),
+    'Несовпадающее подтверждение пароля принято.',
+);
+verify(
+    count($memoryPasswordResetStore->calls) === $resetCallsBeforeMismatch
+        && $passwordReset->tokenIsValid($memoryToken),
+    'Ошибка проверки пароля погасила токен или обратилась к хранилищу.',
+);
+denied(
+    fn() => $passwordReset->resetPassword(
+        $memoryToken,
+        'Current-password-123',
+        'Current-password-123',
+    ),
+    'Текущий пароль ошибочно принят как новый.',
+);
+verify(
+    $passwordReset->tokenIsValid($memoryToken)
+        && $memoryPasswordResetStore->authVersion === 3,
+    'Отказ смены пароля не сохранил токен и версию авторизации.',
+);
+
+$passwordReset->resetPassword(
+    $memoryToken,
+    'New-password-456',
+    'New-password-456',
+);
+verify(
+    password_verify(
+        'New-password-456',
+        $memoryPasswordResetStore->passwordHash,
+    )
+        && $memoryPasswordResetStore->authVersion === 4
+        && !$passwordReset->tokenIsValid($memoryToken),
+    'Смена пароля не обновила хеш, версию сессии и статус токена.',
+);
+
+$memoryPasswordResetTransport->fail = true;
+denied(
+    fn() => $passwordReset->requestReset('reset@example.invalid'),
+    'Ошибка доставки письма не была передана вызывающему коду.',
+);
+$failedMemoryToken = $resetTokenFromMessage(
+    $memoryPasswordResetTransport->messages[1],
+);
+verify(
+    $failedMemoryToken !== ''
+        && !$passwordReset->tokenIsValid($failedMemoryToken),
+    'Токен неудачной доставки остался действительным.',
+);
+echo "Предметный контракт восстановления пароля проверен на подменном хранилище." . PHP_EOL;
+
+$memoryAuditStore = new class implements AuditLogStore {
+    /** @var list<array<string,mixed>> */
+    public array $records = [];
+
+    public function record(
+        string $eventType,
+        string $severity,
+        ?int $actorUserId,
+        ?string $subjectType,
+        ?string $subjectId,
+        ?string $clientIp,
+        ?string $userAgent,
+        string $metadataJson,
+        string $createdAt,
+    ): void {
+        $this->records[] = compact(
+            'eventType',
+            'severity',
+            'actorUserId',
+            'subjectType',
+            'subjectId',
+            'clientIp',
+            'userAgent',
+            'metadataJson',
+            'createdAt',
+        );
+    }
+};
+
+$distributionEvents = new class implements DistributionEventListener {
+    /** @var list<array{eventType:string,payload:array<string,mixed>}> */
+    public array $events = [];
+
+    public function enqueue(string $eventType, array $payload): void
+    {
+        $this->events[] = [
+            'eventType' => $eventType,
+            'payload' => $payload,
+        ];
+    }
+};
+DistributionEventRegistry::register($distributionEvents);
+AuditLog::setStore($memoryAuditStore);
+
+$auditRequest = new Request(server: [
+    'REMOTE_ADDR' => '203.0.113.7',
+    'HTTP_USER_AGENT' => str_repeat('A', 300),
+]);
+AuditLog::emit(
+    'publication.scheduled_published',
+    'warning',
+    7,
+    'publication',
+    'audit-smoke-publication',
+    [
+        'visible' => 'значение',
+        'password' => 'не сохранять',
+        'nested' => [
+            'api_token' => 'не сохранять',
+            'visible' => 42,
+        ],
+        'unsupported' => new stdClass(),
+    ],
+    $auditRequest,
+);
+
+$auditRecord = $memoryAuditStore->records[0] ?? null;
+verify(is_array($auditRecord), 'Фасад не передал запись предметному хранилищу.');
+$auditMetadata = json_decode(
+    (string) $auditRecord['metadataJson'],
+    true,
+    64,
+    JSON_THROW_ON_ERROR,
+);
+verify(
+    $auditRecord['eventType'] === 'publication.scheduled_published'
+        && $auditRecord['severity'] === 'warning'
+        && $auditRecord['actorUserId'] === 7
+        && $auditRecord['subjectType'] === 'publication'
+        && $auditRecord['subjectId'] === 'audit-smoke-publication',
+    'Фасад изменил тип, уровень или субъект события.',
+);
+verify(
+    $auditRecord['clientIp'] === '203.0.113.7'
+        && $auditRecord['userAgent'] === str_repeat('A', 255),
+    'Фасад изменил IP-адрес или ограничение длины User-Agent.',
+);
+verify(
+    is_array($auditMetadata)
+        && ($auditMetadata['visible'] ?? null) === 'значение'
+        && !isset($auditMetadata['password'])
+        && !isset($auditMetadata['unsupported'])
+        && ($auditMetadata['nested']['visible'] ?? null) === 42
+        && !isset($auditMetadata['nested']['api_token']),
+    'Очистка метаданных не скрыла чувствительные или неподдерживаемые значения.',
+);
+verify(
+    preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $auditRecord['createdAt']) === 1,
+    'Время события имеет неожиданный формат.',
+);
+verify(
+    ($distributionEvents->events[0] ?? null) === [
+        'eventType' => 'publication.published',
+        'payload' => ['public_id' => 'audit-smoke-publication'],
+    ],
+    'Событие отложенной публикации не передано в распространение.',
+);
+
+AuditLog::emit(
+    'admin.account.updated',
+    'info',
+    null,
+    null,
+    null,
+);
+$nullableAuditRecord = $memoryAuditStore->records[1] ?? null;
+verify(
+    is_array($nullableAuditRecord)
+        && $nullableAuditRecord['actorUserId'] === null
+        && $nullableAuditRecord['subjectType'] === null
+        && $nullableAuditRecord['subjectId'] === null
+        && $nullableAuditRecord['clientIp'] === null
+        && $nullableAuditRecord['userAgent'] === null
+        && count($distributionEvents->events) === 1,
+    'Фасад нарушил nullable-поля или отправил постороннее событие.',
+);
+
+$previousErrorLog = (string) ini_get('error_log');
+$fallbackLog = sys_get_temp_dir()
+    . '/churchcms-audit-fallback-'
+    . bin2hex(random_bytes(6))
+    . '.log';
+if (file_put_contents($fallbackLog, '') === false) {
+    throw new RuntimeException('Не удалось создать временный журнал fallback.');
+}
+
+try {
+    if (ini_set('error_log', $fallbackLog) === false) {
+        throw new RuntimeException('Не удалось перенаправить журнал fallback.');
+    }
+
+    $failingAuditStore = new class implements AuditLogStore {
+        public function record(
+            string $eventType,
+            string $severity,
+            ?int $actorUserId,
+            ?string $subjectType,
+            ?string $subjectId,
+            ?string $clientIp,
+            ?string $userAgent,
+            string $metadataJson,
+            string $createdAt,
+        ): void {
+            throw new RuntimeException('audit-store-smoke-failure');
+        }
+    };
+    AuditLog::setStore($failingAuditStore);
+    AuditLog::emit(
+        'publication.withdrawn',
+        'error',
+        null,
+        'publication',
+        'audit-fallback-publication',
+    );
+
+    $fallbackContent = file_get_contents($fallbackLog);
+    verify(
+        is_string($fallbackContent)
+            && str_contains($fallbackContent, 'ChurchCMS audit fallback:')
+            && str_contains($fallbackContent, 'event=publication.withdrawn')
+            && str_contains($fallbackContent, 'audit-store-smoke-failure'),
+        'Ошибка записи не попала в системный журнал.',
+    );
+    verify(
+        ($distributionEvents->events[1] ?? null) === [
+            'eventType' => 'publication.withdrawn',
+            'payload' => ['public_id' => 'audit-fallback-publication'],
+        ],
+        'Ошибка записи заблокировала распространение события публикации.',
+    );
+} finally {
+    AuditLog::setStore(null);
+    ini_set('error_log', $previousErrorLog);
+    @unlink($fallbackLog);
+}
+
+echo "Предметный контракт журнала действий проверен на подменном хранилище." . PHP_EOL;
 
 verify(array_map(static fn(DatabaseBackend $backend): string => $backend->value, DatabaseBackend::cases())
     === ['pgsql', 'mysql', 'mariadb', 'mongodb', 'redis'], 'Каталог основных баз неполон.');
