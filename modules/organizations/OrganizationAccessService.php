@@ -10,7 +10,7 @@ final class OrganizationAccessService
 {
     public function __construct(
         private readonly AuthorizationService $authorization,
-        private readonly OrganizationRepository $organizations,
+        private readonly OrganizationStore $organizations,
     ) {
     }
 

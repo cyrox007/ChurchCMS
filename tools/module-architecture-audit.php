@@ -215,6 +215,29 @@ foreach (['app', 'core'] as $directory) {
         }
     }
 }
+$organizationBoundaryFiles = [
+    $root . '/modules/organizations/OrganizationStore.php',
+    $root . '/modules/organizations/OrganizationService.php',
+    $root . '/modules/organizations/OrganizationAccessService.php',
+];
+foreach ($organizationBoundaryFiles as $path) {
+    $source = file_get_contents($path);
+    check(is_string($source), 'Не прочитан контракт организационного хранилища.');
+    check(nativeStorageReferences($source) === [], 'Предметный сервис организаций зависит от нативного клиента: ' . basename($path));
+    check(
+        preg_match('/->\\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\\s*\\(/i', $source) !== 1,
+        'Предметный сервис организаций содержит SQL или ручное управление транзакцией: ' . basename($path),
+    );
+    check(
+        preg_match('/\\b(?:SELECT\\s+|INSERT\\s+INTO|UPDATE\\s+[A-Za-z_]|DELETE\\s+FROM)\\b/i', $source) !== 1,
+        'Предметный сервис организаций содержит SQL-команду: ' . basename($path),
+    );
+}
+$organizationRepository = file_get_contents($root . '/modules/organizations/OrganizationRepository.php');
+check(
+    is_string($organizationRepository) && str_contains($organizationRepository, 'implements OrganizationStore'),
+    'SQL-адаптер организаций не реализует предметный контракт.',
+);
 check(nativeStorageReferences('<?php use PDO; new \Redis();') === ['pdo', 'redis'], 'Не обнаружен нативный клиент.');
 check(nativeStorageReferences('<?php use MongoDB\Driver\Manager;') === ['mongodb\driver\manager'], 'Не обнаружен MongoDB.');
 check(nativeStorageReferences('<?php // PDO Redis') === [], 'Комментарий принят за нативный клиент.');

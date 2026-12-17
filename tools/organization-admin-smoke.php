@@ -6,12 +6,17 @@ use ChurchCMS\App\Services\AuthorizationService;
 use ChurchCMS\Core\DatabaseManager;
 use ChurchCMS\Modules\Organizations\OrganizationAccessService;
 use ChurchCMS\Modules\Organizations\OrganizationRepository;
+use ChurchCMS\Modules\Organizations\OrganizationStore;
 use ChurchCMS\Modules\Organizations\OrganizationService;
 
 require dirname(__DIR__) . '/core.php';
 
 $service = OrganizationService::fromDatabase();
 $repository = OrganizationRepository::fromDatabase();
+if (!$repository instanceof OrganizationStore) {
+    fwrite(STDERR, "SQL-адаптер организаций не реализует предметный контракт.\n");
+    exit(1);
+}
 
 $root = $service->ensureSiteRoot(
     'Тестовая епархия',
