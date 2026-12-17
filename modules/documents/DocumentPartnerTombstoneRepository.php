@@ -10,7 +10,7 @@ use DateTimeZone;
 use InvalidArgumentException;
 use PDO;
 
-final class DocumentPartnerTombstoneRepository
+final class DocumentPartnerTombstoneRepository implements DocumentPartnerTombstoneStore
 {
     public function __construct(private readonly PDO $pdo)
     {
