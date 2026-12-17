@@ -8,6 +8,7 @@ on:
     paths:
       - 'database/migrations/20260930_130000_create_content_revisions.php'
       - 'core/ContentRevision.php'
+      - 'core/ContentRevisionStore.php'
       - 'core/ContentRevisionRepository.php'
       - 'modules/pages/PageRevisionService.php'
       - 'modules/pages/PageService.php'
@@ -20,6 +21,7 @@ on:
       - 'themes/default/templates/admin/pages/editor.php'
       - 'themes/default/templates/admin/publications/editor.php'
       - 'tools/content-revisions-smoke.php'
+      - 'tools/module-architecture-audit.php'
       - '.github/workflows/content-revisions-smoke.yml'
   pull_request:
     branches:
@@ -28,6 +30,7 @@ on:
     paths:
       - 'database/migrations/20260930_130000_create_content_revisions.php'
       - 'core/ContentRevision.php'
+      - 'core/ContentRevisionStore.php'
       - 'core/ContentRevisionRepository.php'
       - 'modules/pages/PageRevisionService.php'
       - 'modules/pages/PageService.php'
@@ -40,6 +43,7 @@ on:
       - 'themes/default/templates/admin/pages/editor.php'
       - 'themes/default/templates/admin/publications/editor.php'
       - 'tools/content-revisions-smoke.php'
+      - 'tools/module-architecture-audit.php'
       - '.github/workflows/content-revisions-smoke.yml'
 
 permissions:
@@ -80,6 +84,7 @@ jobs:
           set -euo pipefail
           php -l database/migrations/20260930_130000_create_content_revisions.php
           php -l core/ContentRevision.php
+          php -l core/ContentRevisionStore.php
           php -l core/ContentRevisionRepository.php
           php -l modules/pages/PageRevisionService.php
           php -l modules/pages/PageService.php
@@ -92,6 +97,7 @@ jobs:
           php -l themes/default/templates/admin/pages/editor.php
           php -l themes/default/templates/admin/publications/editor.php
           php -l tools/content-revisions-smoke.php
+          php -l tools/module-architecture-audit.php
           php bin/migrate.php validate
           php bin/theme-check.php
 
@@ -121,4 +127,6 @@ jobs:
           php bin/migrate.php
 
       - name: Проверить историю и восстановление Pages/Publications
-        run: php tools/content-revisions-smoke.php
+        run: |
+          php tools/content-revisions-smoke.php
+          php tools/module-architecture-audit.php
