@@ -122,11 +122,11 @@ final class MigrationRunner implements StorageMigrations
             }
 
             $migration = $available[$id] ?? null;
-            if (!$migration instanceof Migration) {
+            if (!($migration instanceof Migration)) {
                 throw new RuntimeException("Миграция не найдена: {$id}");
             }
 
-            if (!$migration instanceof ReversibleMigration) {
+            if (!($migration instanceof ReversibleMigration)) {
                 throw new RuntimeException(
                     "Миграция не поддерживает безопасный откат: {$id}",
                 );
