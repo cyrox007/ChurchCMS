@@ -312,6 +312,36 @@ foreach ([
     );
 }
 
+
+$publicSearchStore = file_get_contents($root . '/modules/search/PublicSearchStore.php');
+check(
+    is_string($publicSearchStore) && str_contains($publicSearchStore, 'interface PublicSearchStore'),
+    'Не найден предметный контракт публичного поиска.',
+);
+$publicSearchRepository = file_get_contents($root . '/modules/search/PublicSearchRepository.php');
+check(
+    is_string($publicSearchRepository) && str_contains($publicSearchRepository, 'implements PublicSearchStore'),
+    'SQL-адаптер публичного поиска не реализует предметный контракт.',
+);
+$publicSearchService = file_get_contents($root . '/modules/search/PublicSearchService.php');
+check(
+    is_string($publicSearchService) && str_contains($publicSearchService, 'PublicSearchStore'),
+    'Сценарий публичного поиска не использует предметный контракт.',
+);
+check(nativeStorageReferences($publicSearchService) === [], 'Сценарий публичного поиска зависит от нативного клиента.');
+check(
+    preg_match('/->\\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\\s*\\(/i', $publicSearchService) !== 1,
+    'Сценарий публичного поиска содержит SQL или ручное управление транзакцией.',
+);
+check(
+    preg_match('/\\b(?:SELECT\\s+|INSERT\\s+INTO|UPDATE\\s+[A-Za-z_]|DELETE\\s+FROM)\\b/i', $publicSearchService) !== 1,
+    'Сценарий публичного поиска содержит SQL-команду.',
+);
+check(
+    preg_match('/\\bnew\\s+PublicSearchRepository\\s*\\(/i', $publicSearchService) !== 1,
+    'Сценарий публичного поиска самостоятельно создаёт SQL-адаптер.',
+);
+
 $saints = $modules['saints'];
 $organizations = $modules['organizations'];
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationAccessService') === [], 'Публичный контракт ошибочно запрещён.');
