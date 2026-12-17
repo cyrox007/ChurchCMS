@@ -190,24 +190,60 @@ final class MediaBlobStorage
 
     public function pathForHash(string $sha256): string
     {
-        $sha256 = strtolower(trim($sha256));
+        return $this->root . DIRECTORY_SEPARATOR
+            . str_replace('/', DIRECTORY_SEPARATOR, self::relativePathForHash($sha256));
+    }
 
+    public static function relativePathForHash(string $sha256): string
+    {
+        $sha256 = strtolower(trim($sha256));
         if (preg_match('/^[a-f0-9]{64}$/D', $sha256) !== 1) {
-            throw new InvalidArgumentException(
-                'Некорректная SHA-256 сумма Media blob.'
-            );
+            throw new InvalidArgumentException('Некорректная SHA-256 сумма Media blob.');
         }
 
-        return $this->root
-            . DIRECTORY_SEPARATOR
-            . 'sha256'
-            . DIRECTORY_SEPARATOR
-            . substr($sha256, 0, 2)
-            . DIRECTORY_SEPARATOR
-            . substr($sha256, 2, 2)
-            . DIRECTORY_SEPARATOR
-            . $sha256
-            . '.blob';
+        return 'sha256/' . substr($sha256, 0, 2) . '/'
+            . substr($sha256, 2, 2) . '/' . $sha256 . '.blob';
+    }
+
+    /** Восстанавливает проверенный неизменяемый blob без повторной политики загрузки. */
+    public function restoreBlob(string $source, string $sha256, int $bytes): void
+    {
+        $this->assertExistingBlob($source, $sha256, $bytes);
+        $this->ensureDirectory($this->root);
+        $this->assertResolvedRoot();
+
+        $target = $this->pathForHash($sha256);
+        $directory = $this->root;
+        foreach (explode('/', dirname(self::relativePathForHash($sha256))) as $part) {
+            $directory .= DIRECTORY_SEPARATOR . $part;
+            $this->ensureDirectory($directory);
+        }
+        if (is_link($target) || (file_exists($target) && !is_file($target))) {
+            throw new RuntimeException('Небезопасный путь восстанавливаемого медиафайла.');
+        }
+        if (is_file($target) && filesize($target) === $bytes && hash_file('sha256', $target) === $sha256) {
+            return;
+        }
+
+        $temporary = tempnam($directory, '.churchcms-restore-');
+        if ($temporary === false) {
+            throw new RuntimeException('Не удалось создать временный файл медиа.');
+        }
+        try {
+            if (realpath(dirname($temporary)) !== realpath($directory) || !copy($source, $temporary)) {
+                throw new RuntimeException('Не удалось подготовить восстановленный медиафайл.');
+            }
+            clearstatcache(true, $temporary);
+            $this->assertExistingBlob($temporary, $sha256, $bytes);
+            @chmod($temporary, 0600);
+            if (!rename($temporary, $target)) {
+                throw new RuntimeException('Не удалось установить восстановленный медиафайл.');
+            }
+        } finally {
+            if (is_file($temporary)) {
+                @unlink($temporary);
+            }
+        }
     }
 
     public function exists(string $sha256): bool

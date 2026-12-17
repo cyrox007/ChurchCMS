@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ChurchCMS\Core;
 
+use ChurchCMS\Modules\Media\MediaArchiveBackend;
+use ChurchCMS\Modules\Media\MediaBackupSnapshot;
 use DirectoryIterator;
 use PDO;
 use RuntimeException;
@@ -18,6 +20,7 @@ final class BackupManager
         private readonly DatabaseManager $database,
         private readonly string $root,
         private readonly string $backupRoot,
+        private readonly ?MediaArchiveBackend $mediaArchive = null,
     ) {
     }
 
@@ -57,6 +60,8 @@ final class BackupManager
             }
 
             $database = $this->dumpDatabase($temporary . '/database');
+            [$media, $mediaFiles] = MediaBackupSnapshot::capture($temporary, $database, $this->mediaArchive);
+            $files = array_merge($files, $mediaFiles);
 
             $manifest = [
                 'format' => self::FORMAT,
@@ -65,6 +70,7 @@ final class BackupManager
                 'php_min' => (string) Config::get('app.php_min', '8.3'),
                 'files' => $files,
                 'database' => $database,
+                'media' => $media,
             ];
 
             $this->writeJson($temporary . '/manifest.json', $manifest);
@@ -329,6 +335,9 @@ final class BackupManager
             throw new RuntimeException('Резервное копирование этой базы данных не поддерживается.');
         }
 
+        if ($driver === 'mysql') {
+            $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        }
         $pdo->beginTransaction();
 
         try {
@@ -554,7 +563,10 @@ final class BackupManager
             throw new RuntimeException('Формат резервной копии не поддерживается.');
         }
 
-        foreach (($manifest['files'] ?? []) as $entry) {
+        if (!is_array($manifest['files'] ?? null)) {
+            throw new RuntimeException('В резервной копии отсутствует список файлов.');
+        }
+        foreach ($manifest['files'] as $entry) {
             if (!is_array($entry)) {
                 throw new RuntimeException('Манифест резервной копии повреждён.');
             }
@@ -572,6 +584,7 @@ final class BackupManager
             }
             $this->verifyFileEntry($path, $entry);
         }
+        MediaBackupSnapshot::verify($path, $manifest);
     }
 
     private function verifyFileEntry(string $root, array $entry): void
@@ -589,6 +602,11 @@ final class BackupManager
             throw new RuntimeException('Файл резервной копии отсутствует или небезопасен.');
         }
 
+        $resolved = realpath($path);
+        $resolvedRoot = realpath($root);
+        if ($resolved === false || $resolvedRoot === false || !$this->pathInside($resolved, $resolvedRoot)) {
+            throw new RuntimeException('Файл резервной копии находится вне разрешённого каталога.');
+        }
         $actualHash = hash_file('sha256', $path);
         $actualBytes = filesize($path);
 

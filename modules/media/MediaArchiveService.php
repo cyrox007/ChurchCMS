@@ -90,8 +90,7 @@ final class MediaArchiveService
         }
 
         try {
-            $this->archive->fetch($objectKey, $temporary);
-            self::assertFile($temporary, $sha256, $bytes, 'Обратная проверка Media archive');
+            self::fetchVerified($this->archive, $objectKey, $temporary, $sha256, $bytes);
         } finally {
             @unlink($temporary);
         }
@@ -147,8 +146,7 @@ final class MediaArchiveService
         }
 
         try {
-            $this->archive->fetch((string) $location['object_key'], $temporary);
-            self::assertFile($temporary, $sha256, $bytes, 'Восстановленный Media blob');
+            self::fetchVerified($this->archive, (string) $location['object_key'], $temporary, $sha256, $bytes);
 
             $stored = $this->local->storeFile($temporary);
             if (
@@ -166,6 +164,19 @@ final class MediaArchiveService
         $this->locations->markRestored($sha256);
 
         return $this->local->readablePath($sha256, $bytes);
+    }
+
+    /** Загружает и проверяет объект, не меняя локальный кэш и реестр. */
+    public static function fetchVerified(
+        MediaArchiveBackend $archive,
+        string $objectKey,
+        string $target,
+        string $sha256,
+        int $bytes,
+    ): void {
+        $archive->fetch($objectKey, $target);
+        clearstatcache(true, $target);
+        self::assertFile($target, $sha256, $bytes, 'Архивный медиафайл');
     }
 
     private static function assertFile(

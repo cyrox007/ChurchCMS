@@ -30,6 +30,7 @@ foreach ([
     'MediaArchiveBackendFactory.php',
     'MediaArchiveService.php',
     'MediaStorageReportService.php',
+    'MediaBackupSnapshot.php',
     'MediaStorageMaintenanceService.php',
     'MediaStorageCapability.php',
     'MediaImageMetadata.php',

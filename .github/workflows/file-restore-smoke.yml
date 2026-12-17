@@ -9,6 +9,12 @@ on:
       - 'core/BackupManager.php'
       - 'core/FileRestoreManager.php'
       - 'bin/backup.php'
+      - 'core/DatabaseRestoreManager.php'
+      - 'modules/media/MediaBackupSnapshot.php'
+      - 'modules/media/MediaBlobStorage.php'
+      - 'modules/media/MediaArchiveService.php'
+      - 'modules/media/MediaStorageReportService.php'
+      - 'tools/media-backup-smoke.php'
       - '.github/workflows/file-restore-smoke.yml'
   pull_request:
     branches:
@@ -18,6 +24,12 @@ on:
       - 'core/BackupManager.php'
       - 'core/FileRestoreManager.php'
       - 'bin/backup.php'
+      - 'core/DatabaseRestoreManager.php'
+      - 'modules/media/MediaBackupSnapshot.php'
+      - 'modules/media/MediaBlobStorage.php'
+      - 'modules/media/MediaArchiveService.php'
+      - 'modules/media/MediaStorageReportService.php'
+      - 'tools/media-backup-smoke.php'
       - '.github/workflows/file-restore-smoke.yml'
 
 permissions:
@@ -27,20 +39,39 @@ jobs:
   file-restore-smoke:
     runs-on: ubuntu-latest
 
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - driver: pgsql
+            image: postgres:16
+            port: 5432
+            health: pg_isready -U churchcms
+          - driver: mysql
+            image: mysql:8.4
+            port: 3306
+            health: mysqladmin ping -h 127.0.0.1
+    env:
+      BACKUP_DB_DRIVER: ${{ matrix.driver }}
+      BACKUP_DB_PORT: ${{ matrix.port }}
     services:
-      postgres:
-        image: postgres:16
+      database:
+        image: ${{ matrix.image }}
         env:
           POSTGRES_DB: churchcms
           POSTGRES_USER: churchcms
           POSTGRES_PASSWORD: churchcms
+          MYSQL_DATABASE: churchcms
+          MYSQL_USER: churchcms
+          MYSQL_PASSWORD: churchcms
+          MYSQL_ROOT_PASSWORD: root
         ports:
-          - 5432:5432
+          - "${{ matrix.port }}:${{ matrix.port }}"
         options: >-
-          --health-cmd pg_isready
+          --health-cmd="${{ matrix.health }}"
           --health-interval 10s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 15
 
     steps:
       - name: Получить исходный код
@@ -50,7 +81,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo, pdo_pgsql
+          extensions: pdo, pdo_pgsql, pdo_mysql, gd, fileinfo, mbstring
           coverage: none
 
       - name: Подготовить тестовую установку
@@ -72,9 +103,9 @@ jobs:
                   'secret_key' => base64_encode(str_repeat('f', 32)),
               ],
               'database' => [
-                  'driver' => 'pgsql',
+                  'driver' => getenv('BACKUP_DB_DRIVER'),
                   'host' => '127.0.0.1',
-                  'port' => 5432,
+                  'port' => (int) getenv('BACKUP_DB_PORT'),
                   'database' => 'churchcms',
                   'username' => 'churchcms',
                   'password' => 'churchcms',
@@ -125,3 +156,14 @@ jobs:
           test -z "$(find storage -maxdepth 1 -name '.uploads.restore-*' -print -quit)"
 
           echo "Файловое восстановление проверено"
+
+      - name: Проверить резервирование реальных медиа и отказ архива
+        run: |
+          php -l modules/media/MediaBackupSnapshot.php
+          php -l modules/media/MediaBlobStorage.php
+          php -l modules/media/MediaArchiveService.php
+          php -l modules/media/MediaStorageReportService.php
+          php -l core/BackupManager.php
+          php -l core/FileRestoreManager.php
+          php -l tools/media-backup-smoke.php
+          php tools/media-backup-smoke.php

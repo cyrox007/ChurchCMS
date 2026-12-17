@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ChurchCMS\Core;
 
+use ChurchCMS\Modules\Media\MediaBackupSnapshot;
 use DirectoryIterator;
 use RuntimeException;
 use Throwable;
@@ -29,7 +30,7 @@ final class FileRestoreManager
     public function restore(string $backupId): array
     {
         $backupPath = $this->verifiedBackupPath($backupId);
-        [$config, $uploads] = $this->manifestFiles($backupPath);
+        [$config, $uploads, $manifest] = $this->manifestFiles($backupPath);
 
         $token = bin2hex(random_bytes(6));
         $configCandidate = $this->prepareConfigCandidate(
@@ -50,6 +51,7 @@ final class FileRestoreManager
         }
 
         try {
+            $mediaCount = MediaBackupSnapshot::restore($backupPath, $manifest);
             $this->swapIntoPlace(
                 $configCandidate,
                 $uploadsCandidate,
@@ -75,7 +77,7 @@ final class FileRestoreManager
         }
 
         return [
-            'files' => 1 + count($uploads),
+            'files' => 1 + count($uploads) + $mediaCount,
         ];
     }
 
@@ -112,7 +114,8 @@ final class FileRestoreManager
     /**
      * @return array{
      *     0:array{path:string,bytes:int,sha256:string},
-     *     1:list<array{path:string,bytes:int,sha256:string}>
+     *     1:list<array{path:string,bytes:int,sha256:string}>,
+     *     2:array
      * }
      */
     private function manifestFiles(string $backupPath): array
@@ -147,6 +150,10 @@ final class FileRestoreManager
                 continue;
             }
 
+            if (str_starts_with($path, 'media/')) {
+                // Полнота и канонические SHA-пути уже проверены BackupManager.
+                continue;
+            }
             if (!str_starts_with($path, self::UPLOAD_PREFIX)) {
                 throw new RuntimeException(
                     'Манифест содержит файл вне разрешённой области восстановления.'
@@ -170,7 +177,7 @@ final class FileRestoreManager
             static fn(array $a, array $b): int => strcmp($a['path'], $b['path']),
         );
 
-        return [$config, $uploads];
+        return [$config, $uploads, $manifest];
     }
 
     /**
