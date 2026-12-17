@@ -8,6 +8,16 @@ use Throwable;
 
 final class AuditLog
 {
+    private static ?AuditLogStore $store = null;
+
+    /**
+     * Позволяет подменить хранилище, например в проверках.
+     */
+    public static function setStore(?AuditLogStore $store): void
+    {
+        self::$store = $store;
+    }
+
     /**
      * @param array<string,mixed> $metadata
      */
@@ -29,31 +39,21 @@ final class AuditLog
         }
 
         try {
-            $pdo = DatabaseManager::getInstance()->connection();
-            $statement = $pdo->prepare(
-                'INSERT INTO audit_events (
-                    event_type, severity, actor_user_id, subject_type, subject_id,
-                    client_ip, user_agent, metadata_json, created_at
-                 ) VALUES (
-                    :event_type, :severity, :actor_user_id, :subject_type, :subject_id,
-                    :client_ip, :user_agent, :metadata_json, :created_at
-                 )'
-            );
-
-            $statement->execute([
-                'event_type' => $eventType,
-                'severity' => $severity,
-                'actor_user_id' => $actorUserId,
-                'subject_type' => $subjectType,
-                'subject_id' => $subjectId,
-                'client_ip' => $request?->ip(),
-                'user_agent' => self::userAgent($request),
-                'metadata_json' => json_encode(
+            $store = self::$store ??= AuditLogRepository::fromDatabase();
+            $store->record(
+                $eventType,
+                $severity,
+                $actorUserId,
+                $subjectType,
+                $subjectId,
+                $request?->ip(),
+                self::userAgent($request),
+                json_encode(
                     self::sanitizeMetadata($metadata),
                     JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
                 ),
-                'created_at' => gmdate('Y-m-d H:i:s'),
-            ]);
+                gmdate('Y-m-d H:i:s'),
+            );
         } catch (Throwable $e) {
             error_log(sprintf(
                 'ChurchCMS audit fallback: event=%s severity=%s error=%s',
