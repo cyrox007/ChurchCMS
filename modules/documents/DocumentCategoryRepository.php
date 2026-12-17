@@ -10,7 +10,7 @@ use ChurchCMS\Core\Uuid;
 use PDO;
 use RuntimeException;
 
-final class DocumentCategoryRepository
+final class DocumentCategoryRepository implements DocumentCategoryStore
 {
     public function __construct(private readonly PDO $pdo)
     {
