@@ -242,6 +242,38 @@ check(nativeStorageReferences('<?php use PDO; new \Redis();') === ['pdo', 'redis
 check(nativeStorageReferences('<?php use MongoDB\Driver\Manager;') === ['mongodb\driver\manager'], 'Не обнаружен MongoDB.');
 check(nativeStorageReferences('<?php // PDO Redis') === [], 'Комментарий принят за нативный клиент.');
 
+$revisionStore = file_get_contents($root . '/core/ContentRevisionStore.php');
+check(
+    is_string($revisionStore) && str_contains($revisionStore, 'interface ContentRevisionStore'),
+    'Не найден предметный контракт истории редакций.',
+);
+$revisionRepository = file_get_contents($root . '/core/ContentRevisionRepository.php');
+check(
+    is_string($revisionRepository) && str_contains($revisionRepository, 'implements ContentRevisionStore'),
+    'SQL-адаптер истории редакций не реализует предметный контракт.',
+);
+foreach ([
+    $root . '/modules/pages/PageRevisionService.php',
+    $root . '/modules/publications/PublicationRevisionService.php',
+] as $path) {
+    $source = file_get_contents($path);
+    check(is_string($source), 'Не прочитан сценарий истории редакций: ' . basename($path));
+    check(str_contains($source, 'ContentRevisionStore'), 'Сценарий истории не использует предметный контракт: ' . basename($path));
+    check(nativeStorageReferences($source) === [], 'Сценарий истории зависит от нативного клиента: ' . basename($path));
+    check(
+        preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $source) !== 1,
+        'Сценарий истории содержит SQL или ручное управление транзакцией: ' . basename($path),
+    );
+    check(
+        preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $source) !== 1,
+        'Сценарий истории содержит SQL-команду: ' . basename($path),
+    );
+    check(
+        preg_match('/\bnew\s+ContentRevisionRepository\s*\(/i', $source) !== 1,
+        'Сценарий истории самостоятельно создаёт SQL-адаптер: ' . basename($path),
+    );
+}
+
 $saints = $modules['saints'];
 $organizations = $modules['organizations'];
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationAccessService') === [], 'Публичный контракт ошибочно запрещён.');
