@@ -456,6 +456,35 @@ check(
     'Сервис административной аутентификации содержит SQL или ручное управление транзакцией.',
 );
 
+$adminAuthorizationStore = file_get_contents($root . '/core/AdminAuthorizationStore.php');
+check(
+    is_string($adminAuthorizationStore)
+        && str_contains($adminAuthorizationStore, 'interface AdminAuthorizationStore')
+        && nativeStorageReferences($adminAuthorizationStore) === [],
+    'Предметный контракт административных разрешений зависит от нативного хранилища.',
+);
+$adminAuthorizationRepository = file_get_contents($root . '/core/AdminAuthorizationRepository.php');
+check(
+    is_string($adminAuthorizationRepository)
+        && str_contains($adminAuthorizationRepository, 'implements AdminAuthorizationStore')
+        && str_contains($adminAuthorizationRepository, 'DatabaseManager')
+        && str_contains($adminAuthorizationRepository, 'PDO'),
+    'SQL-адаптер административных разрешений не реализует предметный контракт.',
+);
+$authorizationService = file_get_contents($root . '/app/services/AuthorizationService.php');
+check(
+    is_string($authorizationService)
+        && str_contains($authorizationService, 'AdminAuthorizationStore')
+        && !str_contains($authorizationService, 'DatabaseManager')
+        && nativeStorageReferences($authorizationService) === [],
+    'Сервис проверки административных разрешений зависит от нативного хранилища.',
+);
+check(
+    preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $authorizationService) !== 1
+        && preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $authorizationService) !== 1,
+    'Сервис проверки административных разрешений содержит SQL или ручное управление транзакцией.',
+);
+
 $saints = $modules['saints'];
 $organizations = $modules['organizations'];
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationAccessService') === [], 'Публичный контракт ошибочно запрещён.');
