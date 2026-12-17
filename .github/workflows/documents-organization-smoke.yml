@@ -5,6 +5,7 @@ on:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'modules/documents/**'
       - 'modules/organizations/**'
@@ -16,6 +17,7 @@ on:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'modules/documents/**'
       - 'modules/organizations/**'
