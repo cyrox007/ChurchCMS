@@ -4,36 +4,27 @@ declare(strict_types=1);
 
 namespace ChurchCMS\Modules\Documents;
 
-use ChurchCMS\Core\DatabaseManager;
+use ChurchCMS\Core\StorageRuntime;
 use InvalidArgumentException;
-use PDO;
-use Throwable;
 
 final class DocumentCategoryService
 {
     private const CATEGORY_LIMIT = 8;
     private const NAME_LIMIT = 120;
 
-    private DocumentCategoryRepository $categories;
-
     public function __construct(
-        private readonly PDO $pdo,
+        private readonly DocumentCategoryStore $categories,
+        private readonly StorageRuntime $storage,
     ) {
-        $this->categories = new DocumentCategoryRepository(
-            $pdo,
-        );
     }
 
     public static function fromDatabase(): self
     {
-        return new self(
-            DatabaseManager::getInstance()->connection(),
-        );
+        return DocumentStorageFactory::categoryService();
     }
 
-    /**
-     * @return list<string>
-     */
+
+
     public static function fromInput(
         string $input,
     ): array {
@@ -75,37 +66,13 @@ final class DocumentCategoryService
         array $names,
     ): void {
         $normalized = self::normalize($names);
-        $ownsTransaction = !$this->pdo->inTransaction();
-
-        if ($ownsTransaction) {
-            $this->pdo->beginTransaction();
-        }
-
-        try {
-            $this->categories->replaceForDocument(
-                $documentId,
-                $siteKey,
-                $normalized,
-            );
-
-            if ($ownsTransaction) {
-                $this->pdo->commit();
-            }
-        } catch (Throwable $error) {
-            if (
-                $ownsTransaction
-                && $this->pdo->inTransaction()
-            ) {
-                $this->pdo->rollBack();
-            }
-
-            throw $error;
-        }
+        $this->storage->atomic(fn() =>
+            $this->categories->replaceForDocument($documentId, $siteKey, $normalized)
+        );
     }
 
-    /**
-     * @return list<array{public_id:string,name:string,slug:string}>
-     */
+
+
     public function forDocument(
         int $documentId,
     ): array {
