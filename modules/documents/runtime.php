@@ -20,6 +20,10 @@ use ChurchCMS\Modules\Documents\DocumentsPublicController;
 $moduleRoot = __DIR__;
 foreach ([
     'DocumentRecord.php',
+    'DocumentStore.php',
+    'DocumentCategoryStore.php',
+    'DocumentFileVersionStore.php',
+    'DocumentPartnerTombstoneStore.php',
     'DocumentRepository.php',
     'DocumentApiResource.php',
     'FederatedDocumentFeedService.php',
@@ -31,6 +35,7 @@ foreach ([
     'DocumentFileVersionRepository.php',
     'DocumentFileVersionService.php',
     'DocumentService.php',
+    'DocumentStorageFactory.php',
     'DocumentMediaService.php',
     'DocumentOrganizationAccessService.php',
     'DocumentCatalogService.php',
