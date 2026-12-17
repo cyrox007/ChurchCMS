@@ -157,13 +157,13 @@ function storageDependencyReferences(string $source): array
     if ($usesDatabaseManager) {
         $references[] = 'DatabaseManager';
     }
-    if ($usesSqlApi && ($usesPdo || $usesSqlText || $usesDatabaseManager)) {
+    if ($usesSqlApi && ($usesPdo || $usesSqlText)) {
         $references[] = 'SQL API';
     }
     if ($usesSqlText) {
         $references[] = 'SQL-команда';
     }
-    if ($usesTransactionApi && $usesPdo) {
+    if ($usesTransactionApi && ($usesPdo || $usesDatabaseManager)) {
         $references[] = 'ручная транзакция';
     }
 
