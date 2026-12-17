@@ -247,6 +247,24 @@ jobs:
           }
           $beforeFailureTaxonomy = $taxonomy->forPublication($beforeFailure->id);
 
+          $pdo->exec(
+              "CREATE OR REPLACE FUNCTION churchcms_fail_taxonomy_smoke()
+               RETURNS trigger
+               LANGUAGE plpgsql
+               AS \$\$
+               BEGIN
+                   RAISE EXCEPTION 'Искусственная ошибка проверки атомарности';
+               END;
+               \$\$"
+          );
+          $pdo->exec(
+              "CREATE TRIGGER churchcms_fail_taxonomy_smoke
+               BEFORE INSERT ON publication_tag_links
+               FOR EACH ROW
+               EXECUTE FUNCTION churchcms_fail_taxonomy_smoke()"
+          );
+
+          $failedAsExpected = false;
           try {
               $service->update(
                   publicId: $firstId,
@@ -259,11 +277,23 @@ jobs:
                   syndicationTargets: $beforeFailure->syndicationTargets,
                   commentsEnabled: $beforeFailure->commentsEnabled,
                   categoryNames: ["Новая категория"],
-                  tagNames: ["Невалидный" . "\0" . "тег"],
+                  tagNames: ["Тестовый сбой"],
               );
-              fwrite(STDERR, "Ошибка таксономии не вызвала откат публикации.\n");
-              exit(1);
           } catch (\PDOException) {
+              $failedAsExpected = true;
+          } finally {
+              $pdo->exec(
+                  "DROP TRIGGER IF EXISTS churchcms_fail_taxonomy_smoke
+                   ON publication_tag_links"
+              );
+              $pdo->exec(
+                  "DROP FUNCTION IF EXISTS churchcms_fail_taxonomy_smoke()"
+              );
+          }
+
+          if (!$failedAsExpected) {
+              fwrite(STDERR, "Искусственная ошибка таксономии не возникла.\n");
+              exit(1);
           }
 
           $afterFailure = $repository->findByPublicId($firstId);
