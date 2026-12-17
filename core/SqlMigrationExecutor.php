@@ -34,7 +34,7 @@ final class SqlMigrationExecutor implements MigrationExecutor
     public function migrate(array $migrations): array
     {
         foreach ($migrations as $migration) {
-            if (!$migration instanceof Migration || !$this->supports($migration)) {
+            if (!($migration instanceof Migration) || !$this->supports($migration)) {
                 throw new RuntimeException(
                     'SQL-адаптер получил миграцию без SQL-операции up().',
                 );
