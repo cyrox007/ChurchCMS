@@ -57,12 +57,12 @@ final class DistributionWebhookAdminController
 
         try {
             $publicId = $this->endpoints->create(
-                    siteKey: 'default',
-                    name: (string) $request->post('name', ''),
-                    endpointUrl: (string) $request->post('endpoint_url', ''),
-                    secret: (string) $request->post('secret', ''),
-                    eventTypes: array_values(array_filter($events, 'is_string')),
-                );
+                siteKey: 'default',
+                name: (string) $request->post('name', ''),
+                endpointUrl: (string) $request->post('endpoint_url', ''),
+                secret: (string) $request->post('secret', ''),
+                eventTypes: array_values(array_filter($events, 'is_string')),
+            );
             self::audit($request, 'distribution_webhook.created', $publicId);
             Response::redirectLocal('/admin/distribution-webhooks?status=created');
         } catch (Throwable $error) {
