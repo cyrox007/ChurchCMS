@@ -10,7 +10,7 @@ use DateTimeZone;
 use InvalidArgumentException;
 use PDO;
 
-final class DocumentRepository
+final class DocumentRepository implements DocumentStore
 {
     public function __construct(private readonly PDO $pdo)
     {
@@ -21,6 +21,38 @@ final class DocumentRepository
         return new self(
             DatabaseManager::getInstance()->connection(),
         );
+    }
+
+    /**
+     * @param array{publicId:string,siteKey:string,ownerOrganizationPublicId:string,status:string,visibility:string,title:string,documentType:string,documentNumber:?string,issuedOn:?string,summary:string,createdAt:string,updatedAt:string} $data
+     */
+    public function create(array $data): void
+    {
+        $statement = $this->pdo->prepare(
+            'INSERT INTO documents (
+                public_id, site_key, owner_organization_public_id,
+                status, visibility, title, document_type, document_number,
+                issued_on, summary, created_at, updated_at
+             ) VALUES (
+                :public_id, :site_key, :owner_organization_public_id,
+                :status, :visibility, :title, :document_type, :document_number,
+                :issued_on, :summary, :created_at, :updated_at
+             )'
+        );
+        $statement->execute([
+            'public_id' => $data['publicId'],
+            'site_key' => $data['siteKey'],
+            'owner_organization_public_id' => $data['ownerOrganizationPublicId'],
+            'status' => $data['status'],
+            'visibility' => $data['visibility'],
+            'title' => $data['title'],
+            'document_type' => $data['documentType'],
+            'document_number' => $data['documentNumber'],
+            'issued_on' => $data['issuedOn'],
+            'summary' => $data['summary'],
+            'created_at' => $data['createdAt'],
+            'updated_at' => $data['updatedAt'],
+        ]);
     }
 
     public function findByPublicId(
@@ -268,6 +300,73 @@ final class DocumentRepository
             self::hydrate(...),
             $statement->fetchAll(),
         );
+    }
+
+    /**
+     * @param array{title:string,documentType:string,documentNumber:?string,issuedOn:?string,summary:string,updatedAt:string} $data
+     */
+    public function updateDetails(DocumentRecord $document, array $data): void
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE documents
+             SET title = :title, document_type = :document_type,
+                 document_number = :document_number, issued_on = :issued_on,
+                 summary = :summary, updated_at = :updated_at
+             WHERE public_id = :public_id AND site_key = :site_key'
+        );
+        $statement->execute([
+            'title' => $data['title'],
+            'document_type' => $data['documentType'],
+            'document_number' => $data['documentNumber'],
+            'issued_on' => $data['issuedOn'],
+            'summary' => $data['summary'],
+            'updated_at' => $data['updatedAt'],
+            'public_id' => $document->publicId,
+            'site_key' => $document->siteKey,
+        ]);
+    }
+
+    public function assignOrganizationOwner(DocumentRecord $document, string $organizationPublicId, string $updatedAt): void
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE documents
+             SET owner_organization_public_id = :organization_id, updated_at = :updated_at
+             WHERE public_id = :public_id AND site_key = :site_key'
+        );
+        $statement->execute([
+            'organization_id' => $organizationPublicId,
+            'updated_at' => $updatedAt,
+            'public_id' => $document->publicId,
+            'site_key' => $document->siteKey,
+        ]);
+    }
+
+    public function updateState(DocumentRecord $document, string $status, string $visibility, string $updatedAt): void
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE documents
+             SET status = :status, visibility = :visibility, updated_at = :updated_at
+             WHERE public_id = :public_id AND site_key = :site_key'
+        );
+        $statement->execute([
+            'status' => $status,
+            'visibility' => $visibility,
+            'updated_at' => $updatedAt,
+            'public_id' => $document->publicId,
+            'site_key' => $document->siteKey,
+        ]);
+    }
+
+    public function lockForUpdate(int $documentId): void
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT id FROM documents WHERE id = :id FOR UPDATE'
+        );
+        $statement->execute(['id' => $documentId]);
+
+        if ($statement->fetchColumn() === false) {
+            throw new InvalidArgumentException('Документ не найден.');
+        }
     }
 
     private static function hydrate(array $row): DocumentRecord
