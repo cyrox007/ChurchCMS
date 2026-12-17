@@ -7,7 +7,7 @@ namespace ChurchCMS\Modules\Documents;
 use ChurchCMS\Core\DatabaseManager;
 use PDO;
 
-final class DocumentFileVersionRepository
+final class DocumentFileVersionRepository implements DocumentFileVersionStore
 {
     public function __construct(private readonly PDO $pdo)
     {
