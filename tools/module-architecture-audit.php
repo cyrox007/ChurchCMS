@@ -121,7 +121,7 @@ function storageDependencyReferences(string $source): array
             if (in_array($method, ['prepare', 'query', 'exec', 'lastinsertid', 'quote'], true)) {
                 $usesSqlApi = true;
             }
-            if (in_array($method, ['begintransaction', 'commit', 'rollback', 'intransaction'], true)) {
+            if (in_array($method, ['begintransaction', 'commit', 'rollback', 'intransaction', 'transaction'], true)) {
                 $usesTransaction = true;
             }
             break;
