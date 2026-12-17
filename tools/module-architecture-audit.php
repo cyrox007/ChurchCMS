@@ -514,6 +514,38 @@ check(
     'Сервис восстановления пароля содержит SQL или ручное управление транзакцией.',
 );
 
+$auditLogStore = file_get_contents($root . '/core/AuditLogStore.php');
+check(
+    is_string($auditLogStore)
+        && str_contains($auditLogStore, 'interface AuditLogStore')
+        && nativeStorageReferences($auditLogStore) === [],
+    'Предметный контракт журнала действий зависит от нативного хранилища.',
+);
+$auditLogRepository = file_get_contents($root . '/core/AuditLogRepository.php');
+check(
+    is_string($auditLogRepository)
+        && str_contains($auditLogRepository, 'implements AuditLogStore')
+        && str_contains($auditLogRepository, 'DatabaseManager')
+        && str_contains($auditLogRepository, 'PDO')
+        && str_contains($auditLogRepository, 'INSERT INTO audit_events'),
+    'SQL-адаптер журнала действий не реализует предметный контракт.',
+);
+$auditLog = file_get_contents($root . '/core/AuditLog.php');
+check(
+    is_string($auditLog)
+        && str_contains($auditLog, 'AuditLogStore')
+        && str_contains($auditLog, 'AuditLogRepository::fromDatabase()')
+        && str_contains($auditLog, 'public static function emit(')
+        && !str_contains($auditLog, 'DatabaseManager')
+        && nativeStorageReferences($auditLog) === [],
+    'Фасад журнала действий не использует предметный контракт.',
+);
+check(
+    preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $auditLog) !== 1
+        && preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $auditLog) !== 1,
+    'Фасад журнала действий содержит SQL или ручное управление транзакцией.',
+);
+
 $saints = $modules['saints'];
 $organizations = $modules['organizations'];
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationAccessService') === [], 'Публичный контракт ошибочно запрещён.');

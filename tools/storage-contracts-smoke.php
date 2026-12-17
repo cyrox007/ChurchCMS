@@ -12,6 +12,10 @@ use ChurchCMS\Core\ReversibleMigration;
 use ChurchCMS\Core\AdminUserStore;
 use ChurchCMS\Core\AdminAuthorizationStore;
 use ChurchCMS\Core\AdminPasswordResetStore;
+use ChurchCMS\Core\AuditLog;
+use ChurchCMS\Core\AuditLogStore;
+use ChurchCMS\Core\DistributionEventListener;
+use ChurchCMS\Core\DistributionEventRegistry;
 use ChurchCMS\Core\Config;
 use ChurchCMS\Core\Request;
 use ChurchCMS\Core\SessionSecurity;
@@ -34,6 +38,10 @@ require_once $root . '/core/Config.php';
 require_once $root . '/core/SessionSecurity.php';
 require_once $root . '/core/Csrf.php';
 require_once $root . '/core/Request.php';
+require_once $root . '/core/DistributionEventListener.php';
+require_once $root . '/core/DistributionEventRegistry.php';
+require_once $root . '/core/AuditLogStore.php';
+require_once $root . '/core/AuditLog.php';
 require_once $root . '/core/AdminUserStore.php';
 require_once $root . '/core/AdminAuthorizationStore.php';
 require_once $root . '/core/AdminPasswordResetStore.php';
@@ -597,6 +605,194 @@ verify(
     'Токен неудачной доставки остался действительным.',
 );
 echo "Предметный контракт восстановления пароля проверен на подменном хранилище." . PHP_EOL;
+
+$memoryAuditStore = new class implements AuditLogStore {
+    /** @var list<array<string,mixed>> */
+    public array $records = [];
+
+    public function record(
+        string $eventType,
+        string $severity,
+        ?int $actorUserId,
+        ?string $subjectType,
+        ?string $subjectId,
+        ?string $clientIp,
+        ?string $userAgent,
+        string $metadataJson,
+        string $createdAt,
+    ): void {
+        $this->records[] = compact(
+            'eventType',
+            'severity',
+            'actorUserId',
+            'subjectType',
+            'subjectId',
+            'clientIp',
+            'userAgent',
+            'metadataJson',
+            'createdAt',
+        );
+    }
+};
+
+$distributionEvents = new class implements DistributionEventListener {
+    /** @var list<array{eventType:string,payload:array<string,mixed>}> */
+    public array $events = [];
+
+    public function enqueue(string $eventType, array $payload): void
+    {
+        $this->events[] = [
+            'eventType' => $eventType,
+            'payload' => $payload,
+        ];
+    }
+};
+DistributionEventRegistry::register($distributionEvents);
+AuditLog::setStore($memoryAuditStore);
+
+$auditRequest = new Request(server: [
+    'REMOTE_ADDR' => '203.0.113.7',
+    'HTTP_USER_AGENT' => str_repeat('A', 300),
+]);
+AuditLog::emit(
+    'publication.scheduled_published',
+    'warning',
+    7,
+    'publication',
+    'audit-smoke-publication',
+    [
+        'visible' => 'значение',
+        'password' => 'не сохранять',
+        'nested' => [
+            'api_token' => 'не сохранять',
+            'visible' => 42,
+        ],
+        'unsupported' => new stdClass(),
+    ],
+    $auditRequest,
+);
+
+$auditRecord = $memoryAuditStore->records[0] ?? null;
+verify(is_array($auditRecord), 'Фасад не передал запись предметному хранилищу.');
+$auditMetadata = json_decode(
+    (string) $auditRecord['metadataJson'],
+    true,
+    64,
+    JSON_THROW_ON_ERROR,
+);
+verify(
+    $auditRecord['eventType'] === 'publication.scheduled_published'
+        && $auditRecord['severity'] === 'warning'
+        && $auditRecord['actorUserId'] === 7
+        && $auditRecord['subjectType'] === 'publication'
+        && $auditRecord['subjectId'] === 'audit-smoke-publication',
+    'Фасад изменил тип, уровень или субъект события.',
+);
+verify(
+    $auditRecord['clientIp'] === '203.0.113.7'
+        && $auditRecord['userAgent'] === str_repeat('A', 255),
+    'Фасад изменил IP-адрес или ограничение длины User-Agent.',
+);
+verify(
+    is_array($auditMetadata)
+        && ($auditMetadata['visible'] ?? null) === 'значение'
+        && !isset($auditMetadata['password'])
+        && !isset($auditMetadata['unsupported'])
+        && ($auditMetadata['nested']['visible'] ?? null) === 42
+        && !isset($auditMetadata['nested']['api_token']),
+    'Очистка метаданных не скрыла чувствительные или неподдерживаемые значения.',
+);
+verify(
+    preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $auditRecord['createdAt']) === 1,
+    'Время события имеет неожиданный формат.',
+);
+verify(
+    ($distributionEvents->events[0] ?? null) === [
+        'eventType' => 'publication.published',
+        'payload' => ['public_id' => 'audit-smoke-publication'],
+    ],
+    'Событие отложенной публикации не передано в распространение.',
+);
+
+AuditLog::emit(
+    'admin.account.updated',
+    'info',
+    null,
+    null,
+    null,
+);
+$nullableAuditRecord = $memoryAuditStore->records[1] ?? null;
+verify(
+    is_array($nullableAuditRecord)
+        && $nullableAuditRecord['actorUserId'] === null
+        && $nullableAuditRecord['subjectType'] === null
+        && $nullableAuditRecord['subjectId'] === null
+        && $nullableAuditRecord['clientIp'] === null
+        && $nullableAuditRecord['userAgent'] === null
+        && count($distributionEvents->events) === 1,
+    'Фасад нарушил nullable-поля или отправил постороннее событие.',
+);
+
+$previousErrorLog = (string) ini_get('error_log');
+$fallbackLog = sys_get_temp_dir()
+    . '/churchcms-audit-fallback-'
+    . bin2hex(random_bytes(6))
+    . '.log';
+if (file_put_contents($fallbackLog, '') === false) {
+    throw new RuntimeException('Не удалось создать временный журнал fallback.');
+}
+
+try {
+    if (ini_set('error_log', $fallbackLog) === false) {
+        throw new RuntimeException('Не удалось перенаправить журнал fallback.');
+    }
+
+    $failingAuditStore = new class implements AuditLogStore {
+        public function record(
+            string $eventType,
+            string $severity,
+            ?int $actorUserId,
+            ?string $subjectType,
+            ?string $subjectId,
+            ?string $clientIp,
+            ?string $userAgent,
+            string $metadataJson,
+            string $createdAt,
+        ): void {
+            throw new RuntimeException('audit-store-smoke-failure');
+        }
+    };
+    AuditLog::setStore($failingAuditStore);
+    AuditLog::emit(
+        'publication.withdrawn',
+        'error',
+        null,
+        'publication',
+        'audit-fallback-publication',
+    );
+
+    $fallbackContent = file_get_contents($fallbackLog);
+    verify(
+        is_string($fallbackContent)
+            && str_contains($fallbackContent, 'ChurchCMS audit fallback:')
+            && str_contains($fallbackContent, 'event=publication.withdrawn')
+            && str_contains($fallbackContent, 'audit-store-smoke-failure'),
+        'Ошибка записи не попала в системный журнал.',
+    );
+    verify(
+        ($distributionEvents->events[1] ?? null) === [
+            'eventType' => 'publication.withdrawn',
+            'payload' => ['public_id' => 'audit-fallback-publication'],
+        ],
+        'Ошибка записи заблокировала распространение события публикации.',
+    );
+} finally {
+    AuditLog::setStore(null);
+    ini_set('error_log', $previousErrorLog);
+    @unlink($fallbackLog);
+}
+
+echo "Предметный контракт журнала действий проверен на подменном хранилище." . PHP_EOL;
 
 verify(array_map(static fn(DatabaseBackend $backend): string => $backend->value, DatabaseBackend::cases())
     === ['pgsql', 'mysql', 'mariadb', 'mongodb', 'redis'], 'Каталог основных баз неполон.');
