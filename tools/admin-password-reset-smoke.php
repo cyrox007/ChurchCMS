@@ -5,6 +5,7 @@ declare(strict_types=1);
 use ChurchCMS\App\Services\AdminPasswordResetService;
 use ChurchCMS\App\Services\PasswordResetMessage;
 use ChurchCMS\App\Services\PasswordResetTransport;
+use ChurchCMS\Core\AdminPasswordResetRepository;
 use ChurchCMS\Core\DatabaseManager;
 use ChurchCMS\Core\Router;
 use ChurchCMS\Core\ThemeRenderer;
@@ -82,9 +83,48 @@ $pdo->prepare(
     'updated_at' => $now,
 ]);
 
+$store = AdminPasswordResetRepository::fromDatabase();
+$inactiveHash = password_hash(
+    'Inactive-password-123',
+    PASSWORD_DEFAULT,
+);
+$pdo->prepare(
+    'INSERT INTO admin_users (
+        public_id,
+        username,
+        password_hash,
+        display_name,
+        email,
+        status,
+        auth_version,
+        created_at,
+        updated_at
+     ) VALUES (
+        :public_id,
+        :username,
+        :password_hash,
+        :display_name,
+        :email,
+        :status,
+        :auth_version,
+        :created_at,
+        :updated_at
+     )'
+)->execute([
+    'public_id' => '73000000-0000-4000-8000-000000000002',
+    'username' => 'password-reset-smoke-inactive',
+    'password_hash' => $inactiveHash,
+    'display_name' => 'Неактивный администратор',
+    'email' => 'inactive-reset@example.invalid',
+    'status' => 'inactive',
+    'auth_version' => 1,
+    'created_at' => $now,
+    'updated_at' => $now,
+]);
+
 $transport = new PasswordResetSmokeTransport();
 $service = new AdminPasswordResetService(
-    $pdo,
+    $store,
     $transport,
     'https://church.example',
     1800,
@@ -93,6 +133,9 @@ $service = new AdminPasswordResetService(
 if (
     $service->requestReset(
         'unknown@example.invalid'
+    )
+    || $service->requestReset(
+        'inactive-reset@example.invalid'
     )
     || $transport->messages !== []
 ) {
@@ -239,6 +282,108 @@ if (!$service->tokenIsValid($secondToken)) {
     exit(1);
 }
 
+$rollbackFailed = false;
+$pdo->exec(<<<'SQL'
+CREATE FUNCTION churchcms_password_reset_smoke_fail_consume()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF OLD.used_at IS NULL AND NEW.used_at IS NOT NULL THEN
+        RAISE EXCEPTION 'Тестовый отказ погашения reset-токена';
+    END IF;
+
+    RETURN NEW;
+END;
+$$
+SQL);
+$pdo->exec(
+    'CREATE TRIGGER churchcms_password_reset_smoke_fail_consume
+     BEFORE UPDATE OF used_at ON admin_password_resets
+     FOR EACH ROW
+     EXECUTE FUNCTION churchcms_password_reset_smoke_fail_consume()'
+);
+
+try {
+    $service->resetPassword(
+        $secondToken,
+        'Rollback-password-789',
+        'Rollback-password-789',
+    );
+} catch (PDOException) {
+    $rollbackFailed = true;
+} finally {
+    $pdo->exec(
+        'DROP TRIGGER IF EXISTS churchcms_password_reset_smoke_fail_consume
+         ON admin_password_resets'
+    );
+    $pdo->exec(
+        'DROP FUNCTION IF EXISTS churchcms_password_reset_smoke_fail_consume()'
+    );
+}
+
+if (!$rollbackFailed) {
+    fwrite(
+        STDERR,
+        "Искусственный отказ погашения токена не прервал транзакцию.\n",
+    );
+    exit(1);
+}
+
+$rollbackUser = $pdo->query(
+    "SELECT password_hash, auth_version
+     FROM admin_users
+     WHERE username = 'password-reset-smoke'
+     LIMIT 1"
+)->fetch(PDO::FETCH_ASSOC);
+
+if (
+    !is_array($rollbackUser)
+    || !password_verify(
+        $initialPassword,
+        (string) $rollbackUser['password_hash'],
+    )
+    || (int) $rollbackUser['auth_version'] !== 7
+    || !$service->tokenIsValid($secondToken)
+) {
+    fwrite(
+        STDERR,
+        "Ошибка погашения токена не откатила смену пароля целиком.\n",
+    );
+    exit(1);
+}
+
+$otherTokenHash = hash(
+    'sha256',
+    'churchcms-password-reset-smoke-other-token',
+);
+$resetUserId = (int) $pdo->query(
+    "SELECT id
+     FROM admin_users
+     WHERE username = 'password-reset-smoke'
+     LIMIT 1"
+)->fetchColumn();
+$pdo->prepare(
+    'INSERT INTO admin_password_resets (
+        user_id,
+        token_hash,
+        expires_at,
+        used_at,
+        created_at
+     ) VALUES (
+        :user_id,
+        :token_hash,
+        :expires_at,
+        NULL,
+        :created_at
+     )'
+)->execute([
+    'user_id' => $resetUserId,
+    'token_hash' => $otherTokenHash,
+    'expires_at' => gmdate('Y-m-d H:i:s', time() + 1800),
+    'created_at' => $now,
+]);
+
 $newPassword = 'Pass1234';
 $service->resetPassword(
     $secondToken,
@@ -272,6 +417,22 @@ if (
     fwrite(
         STDERR,
         "Reset не сменил пароль или не отозвал старые сессии.\n",
+    );
+    exit(1);
+}
+
+
+$otherToken = $pdo->prepare(
+    'SELECT used_at
+     FROM admin_password_resets
+     WHERE token_hash = :token_hash'
+);
+$otherToken->execute(['token_hash' => $otherTokenHash]);
+
+if (!is_string($otherToken->fetchColumn())) {
+    fwrite(
+        STDERR,
+        "После смены пароля остался действующий reset-токен.\n",
     );
     exit(1);
 }
@@ -314,11 +475,41 @@ if ($service->tokenIsValid($thirdToken)) {
     exit(1);
 }
 
+$service->requestReset('reset@example.invalid');
+$inactiveToken = $tokenFromUrl(
+    $transport->messages[3],
+);
+$pdo->prepare(
+    'UPDATE admin_users
+     SET status = :status
+     WHERE username = :username'
+)->execute([
+    'status' => 'inactive',
+    'username' => 'password-reset-smoke',
+]);
+
+if ($service->tokenIsValid($inactiveToken)) {
+    fwrite(
+        STDERR,
+        "Токен неактивной учётной записи остался действительным.\n",
+    );
+    exit(1);
+}
+
+$pdo->prepare(
+    'UPDATE admin_users
+     SET status = :status
+     WHERE username = :username'
+)->execute([
+    'status' => 'active',
+    'username' => 'password-reset-smoke',
+]);
+
 $failedTransport = new PasswordResetSmokeTransport(
     true,
 );
 $failedService = new AdminPasswordResetService(
-    $pdo,
+    $store,
     $failedTransport,
     'https://church.example',
     1800,

@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace ChurchCMS\App\Services;
 
+use ChurchCMS\Core\AdminPasswordResetRepository;
+use ChurchCMS\Core\AdminPasswordResetStore;
 use ChurchCMS\Core\Config;
-use ChurchCMS\Core\DatabaseManager;
 use InvalidArgumentException;
-use PDO;
 use RuntimeException;
 use Throwable;
 
@@ -16,7 +16,7 @@ final class AdminPasswordResetService
     private const TOKEN_BYTES = 32;
 
     public function __construct(
-        private readonly PDO $pdo,
+        private readonly AdminPasswordResetStore $store,
         private readonly PasswordResetTransport $transport,
         private readonly string $baseUrl,
         private readonly int $ttlSeconds = 1800,
@@ -26,7 +26,7 @@ final class AdminPasswordResetService
     public static function fromConfig(): self
     {
         return new self(
-            DatabaseManager::getInstance()->connection(),
+            AdminPasswordResetRepository::fromDatabase(),
             PasswordResetTransportFactory::fromConfig(),
             rtrim(
                 (string) Config::get(
@@ -55,24 +55,8 @@ final class AdminPasswordResetService
             return false;
         }
 
-        $statement = $this->pdo->prepare(
-            'SELECT
-                id,
-                public_id,
-                display_name,
-                email
-             FROM admin_users
-             WHERE LOWER(email) = LOWER(:email)
-               AND status = :status
-             LIMIT 1'
-        );
-        $statement->execute([
-            'email' => $email,
-            'status' => 'active',
-        ]);
-        $user = $statement->fetch();
-
-        if (!is_array($user)) {
+        $user = $this->store->findActiveUserByEmail($email);
+        if ($user === null) {
             return false;
         }
 
@@ -84,59 +68,12 @@ final class AdminPasswordResetService
             time() + $this->ttlSeconds,
         );
 
-        $ownsTransaction = !$this->pdo->inTransaction();
-
-        if ($ownsTransaction) {
-            $this->pdo->beginTransaction();
-        }
-
-        try {
-            $invalidate = $this->pdo->prepare(
-                'UPDATE admin_password_resets
-                 SET used_at = :used_at
-                 WHERE user_id = :user_id
-                   AND used_at IS NULL'
-            );
-            $invalidate->execute([
-                'used_at' => $createdAt,
-                'user_id' => (int) $user['id'],
-            ]);
-
-            $insert = $this->pdo->prepare(
-                'INSERT INTO admin_password_resets (
-                    user_id,
-                    token_hash,
-                    expires_at,
-                    used_at,
-                    created_at
-                 ) VALUES (
-                    :user_id,
-                    :token_hash,
-                    :expires_at,
-                    NULL,
-                    :created_at
-                 )'
-            );
-            $insert->execute([
-                'user_id' => (int) $user['id'],
-                'token_hash' => $tokenHash,
-                'expires_at' => $expiresAt,
-                'created_at' => $createdAt,
-            ]);
-
-            if ($ownsTransaction) {
-                $this->pdo->commit();
-            }
-        } catch (Throwable $error) {
-            if (
-                $ownsTransaction
-                && $this->pdo->inTransaction()
-            ) {
-                $this->pdo->rollBack();
-            }
-
-            throw $error;
-        }
+        $this->store->issueToken(
+            (int) $user['id'],
+            $tokenHash,
+            $createdAt,
+            $expiresAt,
+        );
 
         try {
             $this->transport->deliver(
@@ -150,7 +87,10 @@ final class AdminPasswordResetService
 
             return true;
         } catch (Throwable $error) {
-            $this->invalidateHash($tokenHash);
+            $this->store->invalidateTokenHash(
+                $tokenHash,
+                gmdate('Y-m-d H:i:s'),
+            );
 
             throw new RuntimeException(
                 'Не удалось доставить ссылку восстановления.',
@@ -167,24 +107,10 @@ final class AdminPasswordResetService
             return false;
         }
 
-        $statement = $this->pdo->prepare(
-            'SELECT 1
-             FROM admin_password_resets r
-             INNER JOIN admin_users u
-                ON u.id = r.user_id
-             WHERE r.token_hash = :token_hash
-               AND r.used_at IS NULL
-               AND r.expires_at > :now
-               AND u.status = :status
-             LIMIT 1'
+        return $this->store->tokenIsValid(
+            $hash,
+            gmdate('Y-m-d H:i:s'),
         );
-        $statement->execute([
-            'token_hash' => $hash,
-            'now' => gmdate('Y-m-d H:i:s'),
-            'status' => 'active',
-        ]);
-
-        return $statement->fetchColumn() !== false;
     }
 
     public function resetPassword(
@@ -205,128 +131,38 @@ final class AdminPasswordResetService
             $confirmation,
         );
 
-        $ownsTransaction = !$this->pdo->inTransaction();
-
-        if ($ownsTransaction) {
-            $this->pdo->beginTransaction();
-        }
-
-        try {
-            $statement = $this->pdo->prepare(
-                'SELECT
-                    r.id AS reset_id,
-                    r.user_id,
-                    u.password_hash,
-                    u.auth_version
-                 FROM admin_password_resets r
-                 INNER JOIN admin_users u
-                    ON u.id = r.user_id
-                 WHERE r.token_hash = :token_hash
-                   AND r.used_at IS NULL
-                   AND r.expires_at > :now
-                   AND u.status = :status
-                 LIMIT 1
-                 FOR UPDATE'
-            );
-            $statement->execute([
-                'token_hash' => $tokenHash,
-                'now' => gmdate('Y-m-d H:i:s'),
-                'status' => 'active',
-            ]);
-            $row = $statement->fetch();
-
-            if (!is_array($row)) {
-                throw new InvalidArgumentException(
-                    'Ссылка восстановления недействительна или истекла.'
-                );
-            }
-
-            if (
-                password_verify(
-                    $newPassword,
-                    (string) $row['password_hash'],
-                )
-            ) {
-                throw new InvalidArgumentException(
-                    'Новый пароль должен отличаться от текущего.'
-                );
-            }
-
-            $passwordHash = password_hash(
+        $this->store->resetPassword(
+            $tokenHash,
+            gmdate('Y-m-d H:i:s'),
+            static function (string $currentPasswordHash) use (
                 $newPassword,
-                PASSWORD_DEFAULT,
-            );
+            ): string {
+                if (password_verify(
+                    $newPassword,
+                    $currentPasswordHash,
+                )) {
+                    throw new InvalidArgumentException(
+                        'Новый пароль должен отличаться от текущего.'
+                    );
+                }
 
-            if (
-                !is_string($passwordHash)
-                || $passwordHash === ''
-            ) {
-                throw new RuntimeException(
-                    'Не удалось безопасно подготовить новый пароль.'
+                $passwordHash = password_hash(
+                    $newPassword,
+                    PASSWORD_DEFAULT,
                 );
-            }
 
-            $now = gmdate('Y-m-d H:i:s');
-            $newVersion = max(
-                1,
-                (int) $row['auth_version'] + 1,
-            );
+                if (
+                    !is_string($passwordHash)
+                    || $passwordHash === ''
+                ) {
+                    throw new RuntimeException(
+                        'Не удалось безопасно подготовить новый пароль.'
+                    );
+                }
 
-            $updateUser = $this->pdo->prepare(
-                'UPDATE admin_users
-                 SET password_hash = :password_hash,
-                     auth_version = :auth_version,
-                     updated_at = :updated_at
-                 WHERE id = :id'
-            );
-            $updateUser->execute([
-                'password_hash' => $passwordHash,
-                'auth_version' => $newVersion,
-                'updated_at' => $now,
-                'id' => (int) $row['user_id'],
-            ]);
-
-            $consume = $this->pdo->prepare(
-                'UPDATE admin_password_resets
-                 SET used_at = :used_at
-                 WHERE id = :id
-                   AND used_at IS NULL'
-            );
-            $consume->execute([
-                'used_at' => $now,
-                'id' => (int) $row['reset_id'],
-            ]);
-
-            if ($consume->rowCount() !== 1) {
-                throw new RuntimeException(
-                    'Reset-токен уже был использован.'
-                );
-            }
-
-            $invalidate = $this->pdo->prepare(
-                'UPDATE admin_password_resets
-                 SET used_at = :used_at
-                 WHERE user_id = :user_id
-                   AND used_at IS NULL'
-            );
-            $invalidate->execute([
-                'used_at' => $now,
-                'user_id' => (int) $row['user_id'],
-            ]);
-
-            if ($ownsTransaction) {
-                $this->pdo->commit();
-            }
-        } catch (Throwable $error) {
-            if (
-                $ownsTransaction
-                && $this->pdo->inTransaction()
-            ) {
-                $this->pdo->rollBack();
-            }
-
-            throw $error;
-        }
+                return $passwordHash;
+            },
+        );
     }
 
     private function resetUrl(string $token): string
@@ -334,21 +170,6 @@ final class AdminPasswordResetService
         return $this->baseUrl
             . '/admin/password/reset?token='
             . rawurlencode($token);
-    }
-
-    private function invalidateHash(
-        string $tokenHash,
-    ): void {
-        $statement = $this->pdo->prepare(
-            'UPDATE admin_password_resets
-             SET used_at = :used_at
-             WHERE token_hash = :token_hash
-               AND used_at IS NULL'
-        );
-        $statement->execute([
-            'used_at' => gmdate('Y-m-d H:i:s'),
-            'token_hash' => $tokenHash,
-        ]);
     }
 
     private static function token(): string

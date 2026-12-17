@@ -456,6 +456,96 @@ check(
     'Сервис административной аутентификации содержит SQL или ручное управление транзакцией.',
 );
 
+$adminAuthorizationStore = file_get_contents($root . '/core/AdminAuthorizationStore.php');
+check(
+    is_string($adminAuthorizationStore)
+        && str_contains($adminAuthorizationStore, 'interface AdminAuthorizationStore')
+        && nativeStorageReferences($adminAuthorizationStore) === [],
+    'Предметный контракт административных разрешений зависит от нативного хранилища.',
+);
+$adminAuthorizationRepository = file_get_contents($root . '/core/AdminAuthorizationRepository.php');
+check(
+    is_string($adminAuthorizationRepository)
+        && str_contains($adminAuthorizationRepository, 'implements AdminAuthorizationStore')
+        && str_contains($adminAuthorizationRepository, 'DatabaseManager')
+        && str_contains($adminAuthorizationRepository, 'PDO'),
+    'SQL-адаптер административных разрешений не реализует предметный контракт.',
+);
+$authorizationService = file_get_contents($root . '/app/services/AuthorizationService.php');
+check(
+    is_string($authorizationService)
+        && str_contains($authorizationService, 'AdminAuthorizationStore')
+        && !str_contains($authorizationService, 'DatabaseManager')
+        && nativeStorageReferences($authorizationService) === [],
+    'Сервис проверки административных разрешений зависит от нативного хранилища.',
+);
+check(
+    preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $authorizationService) !== 1
+        && preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $authorizationService) !== 1,
+    'Сервис проверки административных разрешений содержит SQL или ручное управление транзакцией.',
+);
+
+$adminPasswordResetStore = file_get_contents($root . '/core/AdminPasswordResetStore.php');
+check(
+    is_string($adminPasswordResetStore)
+        && str_contains($adminPasswordResetStore, 'interface AdminPasswordResetStore')
+        && nativeStorageReferences($adminPasswordResetStore) === [],
+    'Предметный контракт восстановления пароля зависит от нативного хранилища.',
+);
+$adminPasswordResetRepository = file_get_contents($root . '/core/AdminPasswordResetRepository.php');
+check(
+    is_string($adminPasswordResetRepository)
+        && str_contains($adminPasswordResetRepository, 'implements AdminPasswordResetStore')
+        && str_contains($adminPasswordResetRepository, 'DatabaseManager')
+        && str_contains($adminPasswordResetRepository, 'PDO'),
+    'SQL-адаптер восстановления пароля не реализует предметный контракт.',
+);
+$adminPasswordResetService = file_get_contents($root . '/app/services/AdminPasswordResetService.php');
+check(
+    is_string($adminPasswordResetService)
+        && str_contains($adminPasswordResetService, 'AdminPasswordResetStore')
+        && !str_contains($adminPasswordResetService, 'DatabaseManager')
+        && nativeStorageReferences($adminPasswordResetService) === [],
+    'Сервис восстановления пароля зависит от нативного хранилища.',
+);
+check(
+    preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $adminPasswordResetService) !== 1
+        && preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $adminPasswordResetService) !== 1,
+    'Сервис восстановления пароля содержит SQL или ручное управление транзакцией.',
+);
+
+$auditLogStore = file_get_contents($root . '/core/AuditLogStore.php');
+check(
+    is_string($auditLogStore)
+        && str_contains($auditLogStore, 'interface AuditLogStore')
+        && nativeStorageReferences($auditLogStore) === [],
+    'Предметный контракт журнала действий зависит от нативного хранилища.',
+);
+$auditLogRepository = file_get_contents($root . '/core/AuditLogRepository.php');
+check(
+    is_string($auditLogRepository)
+        && str_contains($auditLogRepository, 'implements AuditLogStore')
+        && str_contains($auditLogRepository, 'DatabaseManager')
+        && str_contains($auditLogRepository, 'PDO')
+        && str_contains($auditLogRepository, 'INSERT INTO audit_events'),
+    'SQL-адаптер журнала действий не реализует предметный контракт.',
+);
+$auditLog = file_get_contents($root . '/core/AuditLog.php');
+check(
+    is_string($auditLog)
+        && str_contains($auditLog, 'AuditLogStore')
+        && str_contains($auditLog, 'AuditLogRepository::fromDatabase()')
+        && str_contains($auditLog, 'public static function emit(')
+        && !str_contains($auditLog, 'DatabaseManager')
+        && nativeStorageReferences($auditLog) === [],
+    'Фасад журнала действий не использует предметный контракт.',
+);
+check(
+    preg_match('/->\s*(?:prepare|query|exec|beginTransaction|commit|rollBack|inTransaction)\s*\(/i', $auditLog) !== 1
+        && preg_match('/\b(?:SELECT\s+|INSERT\s+INTO|UPDATE\s+[A-Za-z_]|DELETE\s+FROM)\b/i', $auditLog) !== 1,
+    'Фасад журнала действий содержит SQL или ручное управление транзакцией.',
+);
+
 $saints = $modules['saints'];
 $organizations = $modules['organizations'];
 check(boundaryErrors($saints, $organizations, 'ChurchCMS\\Modules\\Organizations\\OrganizationAccessService') === [], 'Публичный контракт ошибочно запрещён.');

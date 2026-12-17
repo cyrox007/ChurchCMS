@@ -5,9 +5,15 @@ on:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'app/services/AdminTask*.php'
       - 'app/services/AdminAuthorization.php'
+      - 'app/services/AuthorizationService.php'
+      - 'core/AdminAuthorizationStore.php'
+      - 'core/AdminAuthorizationRepository.php'
+      - 'tools/storage-contracts-smoke.php'
+      - 'tools/module-architecture-audit.php'
       - 'app/services/AdminShell.php'
       - 'app/controllers/AdminController.php'
       - 'config/routes.php'
@@ -29,9 +35,15 @@ on:
     branches:
       - develop
       - main
+      - 'work/**'
     paths:
       - 'app/services/AdminTask*.php'
       - 'app/services/AdminAuthorization.php'
+      - 'app/services/AuthorizationService.php'
+      - 'core/AdminAuthorizationStore.php'
+      - 'core/AdminAuthorizationRepository.php'
+      - 'tools/storage-contracts-smoke.php'
+      - 'tools/module-architecture-audit.php'
       - 'app/services/AdminShell.php'
       - 'app/controllers/AdminController.php'
       - 'config/routes.php'
@@ -91,6 +103,11 @@ jobs:
           php -l app/services/AdminTaskRegistry.php
           php -l app/services/AdminTaskCenter.php
           php -l app/services/AdminAuthorization.php
+          php -l app/services/AuthorizationService.php
+          php -l core/AdminAuthorizationStore.php
+          php -l core/AdminAuthorizationRepository.php
+          php -l tools/storage-contracts-smoke.php
+          php -l tools/module-architecture-audit.php
           php -l modules/publications/PublicationAdminTaskProvider.php
           php -l modules/comments/CommentsAdminTaskProvider.php
           php -l modules/social/SocialAdminTaskProvider.php
@@ -161,6 +178,177 @@ jobs:
               "INSERT INTO admin_user_roles (user_id, role_id) VALUES (:user_id, :role_id)"
           );
           $assign->execute(["user_id" => $userId, "role_id" => $roleId]);
+
+          $authorization = \ChurchCMS\App\Services\AuthorizationService::fromDatabase();
+          if (
+              !$authorization->hasPermission($userId, "authorization.permission.not.registered")
+              || $authorization->permissionScopeKeys(
+                  $userId,
+                  "authorization.permission.not.registered",
+                  "default",
+                  "organization",
+              ) !== null
+              || $authorization->roles($userId) !== ["superadmin"]
+          ) {
+              fwrite(STDERR, "Не сохранены права суперадминистратора или список его ролей.\n");
+              exit(1);
+          }
+
+          $permission = $pdo->prepare(
+              "INSERT INTO permissions (permission_key, name)
+               VALUES (:permission_key, :name)
+               RETURNING id"
+          );
+          $permission->execute([
+              "permission_key" => "authorization.smoke",
+              "name" => "Проверка разрешений",
+          ]);
+          $permissionId = (int) $permission->fetchColumn();
+
+          $editorRole = $pdo->prepare(
+              "SELECT id FROM roles WHERE role_key = :role_key"
+          );
+          $editorRole->execute(["role_key" => "editor"]);
+          $editorRoleId = (int) $editorRole->fetchColumn();
+
+          $authorRole = $pdo->prepare(
+              "SELECT id FROM roles WHERE role_key = :role_key"
+          );
+          $authorRole->execute(["role_key" => "author"]);
+          $authorRoleId = (int) $authorRole->fetchColumn();
+
+          if ($permissionId <= 0 || $editorRoleId <= 0 || $authorRoleId <= 0) {
+              fwrite(STDERR, "Не найдены тестовые роли или разрешение.\n");
+              exit(1);
+          }
+
+          $grantPermission = $pdo->prepare(
+              "INSERT INTO role_permissions (role_id, permission_id)
+               VALUES (:role_id, :permission_id)"
+          );
+          $grantPermission->execute([
+              "role_id" => $editorRoleId,
+              "permission_id" => $permissionId,
+          ]);
+          $grantPermission->execute([
+              "role_id" => $authorRoleId,
+              "permission_id" => $permissionId,
+          ]);
+
+          $createUser = static function (
+              string $publicId,
+              string $username,
+              string $displayName,
+          ) use ($pdo, $now): int {
+              $statement = $pdo->prepare(
+                  "INSERT INTO admin_users (
+                      public_id, username, password_hash, display_name,
+                      status, created_at, updated_at
+                   ) VALUES (
+                      :public_id, :username, :password_hash, :display_name,
+                      :status, :created_at, :updated_at
+                   ) RETURNING id"
+              );
+              $statement->execute([
+                  "public_id" => $publicId,
+                  "username" => $username,
+                  "password_hash" => password_hash("smoke-password", PASSWORD_DEFAULT),
+                  "display_name" => $displayName,
+                  "status" => "active",
+                  "created_at" => $now,
+                  "updated_at" => $now,
+              ]);
+
+              return (int) $statement->fetchColumn();
+          };
+
+          $editorUserId = $createUser(
+              "30000000-0000-4000-8000-000000000005",
+              "authorization-editor",
+              "Редактор с ограниченной областью",
+          );
+          $authorUserId = $createUser(
+              "30000000-0000-4000-8000-000000000006",
+              "authorization-author",
+              "Автор с глобальным разрешением",
+          );
+
+          $assignRole = $pdo->prepare(
+              "INSERT INTO admin_user_roles (user_id, role_id)
+               VALUES (:user_id, :role_id)"
+          );
+          $assignRole->execute([
+              "user_id" => $editorUserId,
+              "role_id" => $editorRoleId,
+          ]);
+          $assignRole->execute([
+              "user_id" => $authorUserId,
+              "role_id" => $authorRoleId,
+          ]);
+
+          $scope = $pdo->prepare(
+              "INSERT INTO admin_role_scopes (
+                  user_id, role_id, site_key, scope_type, scope_key
+               ) VALUES (
+                  :user_id, :role_id, :site_key, :scope_type, :scope_key
+               )"
+          );
+          foreach (["org-z", "org-a"] as $scopeKey) {
+              $scope->execute([
+                  "user_id" => $editorUserId,
+                  "role_id" => $editorRoleId,
+                  "site_key" => "default",
+                  "scope_type" => "organization",
+                  "scope_key" => $scopeKey,
+              ]);
+          }
+
+          if (
+              !$authorization->hasPermission($editorUserId, "authorization.smoke")
+              || $authorization->hasPermission($editorUserId, "authorization.missing")
+              || $authorization->permissionScopeKeys(
+                  $editorUserId,
+                  "authorization.smoke",
+                  "default",
+                  "organization",
+              ) !== ["org-a", "org-z"]
+              || $authorization->permissionScopeKeys(
+                  $editorUserId,
+                  "authorization.smoke",
+                  "other-site",
+                  "organization",
+              ) !== []
+              || $authorization->permissionScopeKeys(
+                  $editorUserId,
+                  "authorization.smoke",
+                  "default",
+                  "document",
+              ) !== []
+              || $authorization->roles($editorUserId) !== ["editor"]
+          ) {
+              fwrite(STDERR, "Нарушена проверка разрешения или ограниченной области доступа.\n");
+              exit(1);
+          }
+
+          if (
+              !$authorization->hasPermission($authorUserId, "authorization.smoke")
+              || $authorization->permissionScopeKeys(
+                  $authorUserId,
+                  "authorization.smoke",
+                  "default",
+                  "organization",
+              ) !== null
+              || $authorization->roles($authorUserId) !== ["author"]
+              || $authorization->permissionScopeKeys(
+                  0,
+                  "authorization.smoke",
+                  "default",
+                  "organization",
+              ) !== []
+          ) {
+              fwrite(STDERR, "Нарушена семантика глобального или пустого разрешения.\n");
+              exit(1);
+          }
 
           $publicId = \ChurchCMS\Modules\Publications\PublicationService::fromDatabase()
               ->createDraft("Редакционный черновик");
