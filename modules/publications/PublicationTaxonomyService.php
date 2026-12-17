@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace ChurchCMS\Modules\Publications;
 
 use ChurchCMS\Core\DatabaseManager;
+use ChurchCMS\Core\StorageRuntime;
 use InvalidArgumentException;
-use PDO;
 
 final class PublicationTaxonomyService
 {
@@ -14,20 +14,19 @@ final class PublicationTaxonomyService
     private const TAG_LIMIT = 20;
     private const NAME_LIMIT = 120;
 
-    private PublicationTaxonomyRepository $repository;
-
     public function __construct(
-        private readonly PDO $pdo,
+        private readonly PublicationTaxonomyStore $repository,
+        private readonly StorageRuntime $storage,
     ) {
-        $this->repository = new PublicationTaxonomyRepository(
-            $pdo,
-        );
     }
 
     public static function fromDatabase(): self
     {
+        $storage = DatabaseManager::getInstance();
+
         return new self(
-            DatabaseManager::getInstance()->connection(),
+            PublicationTaxonomyRepository::fromDatabase(),
+            $storage,
         );
     }
 
@@ -95,31 +94,22 @@ final class PublicationTaxonomyService
         array $categories,
         array $tags,
     ): void {
-        $ownsTransaction = !$this->pdo->inTransaction();
-
-        if ($ownsTransaction) {
-            $this->pdo->beginTransaction();
-        }
-
-        try {
+        $this->storage->atomic(function () use (
+            $publicationId,
+            $siteKey,
+            $categories,
+            $tags,
+        ): void {
             $this->repository->replaceForPublication(
                 $publicationId,
                 $siteKey,
                 $categories,
                 $tags,
             );
-
-            if ($ownsTransaction) {
-                $this->pdo->commit();
-            }
-        } catch (\Throwable $error) {
-            if ($ownsTransaction && $this->pdo->inTransaction()) {
-                $this->pdo->rollBack();
-            }
-
-            throw $error;
-        }
+        });
     }
+
+
 
     /**
      * @return array{

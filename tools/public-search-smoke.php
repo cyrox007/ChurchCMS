@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 use ChurchCMS\Modules\Documents\DocumentService;
 use ChurchCMS\Modules\EducationPrograms\EducationProgramService;
+use ChurchCMS\Modules\Events\EventService;
 use ChurchCMS\Modules\Organizations\OrganizationService;
+use ChurchCMS\Modules\Pages\PageService;
+use ChurchCMS\Modules\People\PeopleService;
+use ChurchCMS\Modules\Publications\PublicationService;
 use ChurchCMS\Modules\Search\PublicSearchService;
 
 require dirname(__DIR__) . '/core.php';
@@ -60,7 +64,7 @@ if (in_array($privateUrl, $urls, true)) {
 $programs = EducationProgramService::fromDatabase();
 $programId = $programs->createDraft(
     ownerOrganizationPublicId: $root->publicId,
-    title: 'Церковная история для начинающих',
+    title: 'Приходская история для начинающих',
     educationLevel: 'дополнительное образование',
     studyForm: 'очная',
     durationMonths: 6,
@@ -85,6 +89,61 @@ $draftId = $programs->createDraft(
 );
 
 $programs->publish($programId, $siteKey);
+
+$publications = PublicationService::fromDatabase();
+$publicationId = $publications->createDraft(
+    title: 'Приходская новость для проверки поиска',
+    excerpt: 'Публичная новость прихода.',
+    siteKey: $siteKey,
+    ownerOrganizationPublicId: $root->publicId,
+);
+$publications->publish($publicationId);
+
+$pages = PageService::fromDatabase();
+$pageId = $pages->createDraft(
+    title: 'Приходская страница для проверки поиска',
+    bodyInput: 'Публичная страница прихода.',
+    siteKey: $siteKey,
+    ownerOrganizationPublicId: $root->publicId,
+);
+$pages->publish($pageId, $siteKey);
+
+PeopleService::fromDatabase()->createPerson(
+    displayName: 'Приходской регент',
+    ownerOrganizationPublicId: $root->publicId,
+    siteKey: $siteKey,
+    biographyHtml: 'Служит в приходе.',
+);
+
+$events = EventService::fromDatabase();
+$eventId = $events->create(
+    title: 'Приходской праздник',
+    startsAt: gmdate('Y-m-d H:i:s'),
+    ownerOrganizationPublicId: $root->publicId,
+    siteKey: $siteKey,
+    locationName: 'Приходской дом',
+    excerpt: 'Праздник прихода.',
+);
+$events->publish($eventId, $siteKey);
+
+$allTypesSearch = PublicSearchService::fromDatabase()->search('приход', $siteKey);
+$foundTypes = array_values(array_unique(array_column($allTypesSearch['items'], 'type')));
+$expectedTypes = [
+    'publication',
+    'page',
+    'document',
+    'person',
+    'event',
+    'education_program',
+];
+$missingTypes = array_values(array_diff($expectedTypes, $foundTypes));
+if ($missingTypes !== []) {
+    fwrite(
+        STDERR,
+        'Публичный поиск не вернул типы: ' . implode(', ', $missingTypes) . "\n",
+    );
+    exit(1);
+}
 
 $programSearch = PublicSearchService::fromDatabase()->search('история', $siteKey);
 $programUrls = array_map(

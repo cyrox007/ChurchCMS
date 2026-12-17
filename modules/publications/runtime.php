@@ -31,6 +31,8 @@ foreach ([
     'PublicationStatus.php',
     'PublicationType.php',
     'Publication.php',
+    'PublicationStore.php',
+    'PublicationTaxonomyStore.php',
     'PublicationRepository.php',
     'PublicationPartnerTombstoneRepository.php',
     'PublicationPartnerTombstoneApiResource.php',

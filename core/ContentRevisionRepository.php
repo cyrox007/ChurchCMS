@@ -9,7 +9,7 @@ use JsonException;
 use PDO;
 use RuntimeException;
 
-final class ContentRevisionRepository
+final class ContentRevisionRepository implements ContentRevisionStore
 {
     public function __construct(
         private readonly PDO $pdo,
